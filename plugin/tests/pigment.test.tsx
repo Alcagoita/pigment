@@ -563,20 +563,33 @@ test('models by name, and by share of cost', () => {
   expect(modelsText({ 'claude-opus-5-5': 1, 'claude-opus-5-5[1m]': 1 })).toBe('Opus 5.5')
 })
 
-test('/pigment manager and /pigment developer switch the view', async ($, on) => {
+test('/pigment manager and /pigment developer switch this session\'s view only, at once', async ($, on) => {
   expect(viewFrom(' Manager ')).toBe('manager')
   expect(viewFrom('dev')).toBe('developer')
   expect(viewFrom('')).toBeUndefined()
   const sets: unknown[] = []
-  engine(on, 'KAN-55-invite', { usd: 0, percent: 10 })
+  const store = engine(on, 'KAN-55-invite', { usd: 0, percent: 10 })
   on('config.set', (_, e) => { sets.push(e); return { value: (e as unknown as { value: unknown }).value } as never })
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
   const r = await $.command.run({ command: 'pigment', args: 'manager' } as never) as { text?: string }
-  expect(sets).toEqual([expect.objectContaining({ key: 'pigment.role', value: 'manager' })])
-  expect(r.text).toBe('Switching to the sprint view.')
+  expect(r.text).toBe('The sprint view is open, in this session only.')
+  expect(sets).toEqual([]) // the View setting, shared by every session, is left alone
+  expect(store.get('view:sess-1')).toBe('manager')
+  let ui = await $.ui.mount({ ...pane('Pigment · app · The sprint'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^The team now$/ })).toBeTruthy() // no reload needed
+  await ui.unmount()
+  // Pigment reloads: this session keeps its own view.
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  ui = await $.ui.mount({ ...pane('Pigment · app · The sprint'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^The team now$/ })).toBeTruthy()
+  await ui.unmount()
+  const back = await $.command.run({ command: 'pigment', args: 'developer' } as never) as { text?: string }
+  expect(back.text).toBe('Your work view is open, in this session only.')
+  ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^This task · KAN-55$/ })).toBeTruthy()
+  await ui.unmount()
   const same = await $.command.run({ command: 'pigment', args: 'developer' } as never) as { text?: string }
-  expect(same.text).toBe('Your work view is open.') // already the developer view: nothing to change
-  expect(sets.length).toBe(1)
+  expect(same.text).toBe('Your work view is open.')
   const odd = await $.command.run({ command: 'pigment', args: 'boss' } as never) as { text?: string }
   expect(odd.text).toMatch(/two views/)
 })

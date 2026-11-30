@@ -35,7 +35,7 @@ Pigment needs Claude Code 2.1.330 or later. An older one stops the install with 
   <img src="assets/views-light.svg" width="100%" alt="Pigment's two views with example numbers. Your work, for a developer: this prompt, this task, this session, Optimize now. The sprint, for a manager: the team working now, the sprint so far, a task close to its estimate, and every task in development with its time.">
 </picture>
 
-Pick one in `/config`, under Pigment (**View**), or type `/pigment manager` or `/pigment developer`.
+The default for new sessions is in `/config`, under Pigment (**View**). `/pigment manager` or `/pigment developer` switches the session you type it in, and only that one: a manager can code in one session and watch the sprint in another.
 
 **Your work** (developer)
 - **This prompt** — what the last prompt cost, tokens written and read from memory
@@ -113,7 +113,7 @@ That's all. Until the key is in, Pigment counts on your computer and sends it al
 
 | Setting | Who | What it does |
 |---|---|---|
-| View | everyone | `developer` or `manager` |
+| View | everyone | `developer` or `manager`: the default for new sessions (`/pigment manager` or `developer` switches one session) |
 | Your name | team | How you appear in the sprint view; empty, the name in your git settings |
 | Team key | team | The key the team server was set up with (kept in secure storage) |
 | Project folder | optional | Count only sessions inside this folder |

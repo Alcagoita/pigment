@@ -66,6 +66,8 @@ type Ctx = {
   /** The folder the ticket was read in. */
   ticketRoot: string
   teamCheckedAt: number
+  /** The sprint refresh timer is running. */
+  isRefreshing?: boolean
   /** With no ticket: the one another session in this folder holds. */
   heldTicket?: string
 }
@@ -633,6 +635,18 @@ async function beat($: EngineInterface, c: Ctx, w: Work) {
   void send($, c, '/v1/heartbeat', s)
 }
 
+/** This session's own view, kept through a reload: set by /pigment manager or /pigment developer. */
+function viewKey(c: Ctx) { return `view:${c.sessionId}` }
+
+/** The sprint view's work: the team check and a refresh now, then every REFRESH_MS while the view is the sprint. */
+function startManager($: EngineInterface, c: Ctx, isMeasured: boolean) {
+  if (isMeasured) void checkTeam($, c, true)
+  void refreshSprint($, c)
+  if (c.isRefreshing) return
+  c.isRefreshing = true
+  $.clock.every(REFRESH_MS, () => { if (c.role === 'manager') void refreshSprint($, c) })
+}
+
 export const register: Register = (on, options) => {
   const o = (options ?? {}) as Options
   const server = (o.serverUrl ?? '').trim().replace(/\/+$/, '')
@@ -662,12 +676,13 @@ export const register: Register = (on, options) => {
     teamCheckedAt: -Infinity,
     title: '',
   }
-  const role = c.role
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     c.root = await $.session.root()
     c.sessionId = await $.session.id()
+    const own = await $.store.get(viewKey(c))
+    if (own === 'manager' || own === 'developer') c.role = own
     if (!(c.o.person ?? '').trim()) {
       const g = await $.process.run(['git', 'config', 'user.name'], { cwd: c.root }).catch(() => null)
       c.person = personName(c.o.person, g && g.exitCode === 0 ? g.stdout : '')
@@ -695,37 +710,39 @@ export const register: Register = (on, options) => {
       sessionId: c.sessionId,
       sessionUsd: prev.sessionId === c.sessionId ? prev.sessionUsd : startUsage?.cost?.usd ?? 0,
       contextPercent: prev.sessionId === c.sessionId ? prev.contextPercent : startUsage?.context.percent,
-      isMeasured, folder: c.folder, role, ticket, heldTicket: c.heldTicket, taskUsd: l.tasks[ticket]?.usd ?? 0, taskModels: l.tasks[ticket]?.models,
+      isMeasured, folder: c.folder, role: c.role, ticket, heldTicket: c.heldTicket, taskUsd: l.tasks[ticket]?.usd ?? 0, taskModels: l.tasks[ticket]?.models,
       storage: c.status, serverUrl: c.server || undefined, waiting,
       storageCard: (c.status === 'unchosen' || c.status === 'cloud-needs-key') && !hidden ? 'ask' : 'hidden',
     }))
 
-    await $.command.register({ name: 'pigment', description: 'Show what your work, your task and the sprint cost; manager or developer switches the view', argumentHint: 'manager | developer' })
-    if (isMeasured || role === 'manager') void $.ui.open({ id: PANE, title: c.title || paneTitle(role, c.root) })
+    await $.command.register({ name: 'pigment', description: "Show what your work, your task and the sprint cost; manager or developer switches this session's view", argumentHint: 'manager | developer' })
+    if (isMeasured || c.role === 'manager') void $.ui.open({ id: PANE, title: c.title || paneTitle(c.role, c.root) })
     void checkLogOffer($, c, true)
-    if (role === 'manager') {
-      if (isMeasured) void checkTeam($, c, true)
-      void refreshSprint($, c)
-      $.clock.every(REFRESH_MS, () => void refreshSprint($, c))
-    }
+    if (c.role === 'manager') startManager($, c, isMeasured)
     return result
   })
 
   on('command.run', { command: 'pigment' }, async ($, e) => {
-    // "/pigment manager" or "/pigment developer": the View setting, as /config would change it. Pigment reloads with it.
+    // "/pigment manager" or "/pigment developer": this session's view only. Other sessions, and the View
+    // setting in /config (the default for new sessions), stay as they are.
     const asked = viewFrom((e as { args?: string }).args ?? '')
-    if (asked && asked !== role) {
-      const r = await $.config.set({ key: 'pigment.role', value: asked }).catch((err: unknown) => ({ deny: String((err as Error)?.message ?? err) }))
-      if (r.deny !== undefined) return { text: `I couldn't switch the view (${r.deny}). It's in /config, under Pigment (View).` }
-      return { text: asked === 'manager' ? 'Switching to the sprint view.' : 'Switching to your work view.' }
+    if (asked && asked !== c.role) {
+      c.role = asked
+      c.title = ''
+      await $.store.set(viewKey(c), asked)
+      const w = await read($, work)
+      await update($, work, (x): Work => ({ ...x, role: asked }))
+      await $.ui.open({ id: PANE, title: paneTitle(asked, c.root) })
+      if (asked === 'manager') startManager($, c, w.isMeasured)
+      return { text: asked === 'manager' ? 'The sprint view is open, in this session only.' : 'Your work view is open, in this session only.' }
     }
     if ((e as { args?: string }).args?.trim() && !asked) return { text: 'I know two views: /pigment manager for the sprint, /pigment developer for your work.' }
-    await $.ui.open({ id: PANE, title: c.title || paneTitle(role, c.root) })
-    if (role === 'manager') {
+    await $.ui.open({ id: PANE, title: c.title || paneTitle(c.role, c.root) })
+    if (c.role === 'manager') {
       if ((await read($, work)).isMeasured) await checkTeam($, c, true)
       await refreshSprint($, c)
     }
-    return { text: role === 'manager' ? 'The sprint view is open.' : 'Your work view is open.' }
+    return { text: c.role === 'manager' ? 'The sprint view is open.' : 'Your work view is open.' }
   })
 
   // The branch before and after this session's own command: if it moved, this session moved it.
@@ -808,7 +825,7 @@ export const register: Register = (on, options) => {
     if (after.some(s => !before.includes(s))) {
       $.ui.toast("I've got a suggestion in Pigment, whenever you're ready.")
     }
-    if (role === 'manager') void refreshSprint($, c)
+    if (c.role === 'manager') void refreshSprint($, c)
     void checkLogOffer($, c)
     return result
   })
@@ -875,8 +892,8 @@ export const register: Register = (on, options) => {
       Svg?: (p: { source: string; alt: string; height?: number; width?: number }) => JSX.Element
     }
     const art = e.surface === 'terminal'
-      ? (Raster ? <Raster key="figure" {...figureCells(role)} /> : null)
-      : (Svg ? <Svg source={figureSvg(role, 3)} alt={role === 'manager' ? 'A little orange block figure in a black hat, holding a magnifying glass' : 'A little orange block figure behind a laptop'} /> : null)
+      ? (Raster ? <Raster key="figure" {...figureCells(c.role)} /> : null)
+      : (Svg ? <Svg source={figureSvg(c.role, 3)} alt={c.role === 'manager' ? 'A little orange block figure in a black hat, holding a magnifying glass' : 'A little orange block figure behind a laptop'} /> : null)
     // ── Building blocks: cards, a label with its figure on the right, a quiet note ──
     const AMBER = '#e8a86a'
     /** The drawing's border: amber at 55% over the pane. */
@@ -1000,7 +1017,7 @@ export const register: Register = (on, options) => {
           </Box>
         </Box>
       )
-    } else if (w0.isMeasured && w0.storageCard !== 'hidden' && w0.storage === 'cloud-needs-key' && role === 'manager') {
+    } else if (w0.isMeasured && w0.storageCard !== 'hidden' && w0.storage === 'cloud-needs-key' && c.role === 'manager') {
       storageCard = (
         <Box flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
           <Text bold>Connect to the team server</Text>
@@ -1064,7 +1081,7 @@ export const register: Register = (on, options) => {
     const ESTIMATE = "An estimate at list price. On a plan, it's what it would cost, not what you pay."
 
     // ── Manager: The sprint ──────────────────────────────────────────
-    if (role === 'manager') {
+    if (c.role === 'manager') {
       const isMe = (p: string) => p === 'me' || p === c.person
       const missing = w0.isMeasured && w0.storageCard !== 'cloud-done' ? (w0.teamMissing ?? []) : []
       const teamFilesCard = missing.length > 0 && !w0.teamCardClosed ? (
