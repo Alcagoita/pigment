@@ -66,8 +66,6 @@ type Ctx = {
   /** The folder the ticket was read in. */
   ticketRoot: string
   teamCheckedAt: number
-  /** "Not now" on the team files card: until this session ends. */
-  teamCardHidden?: boolean
   /** With no ticket: the one another session in this folder holds. */
   heldTicket?: string
 }
@@ -422,9 +420,20 @@ async function checkTeam($: EngineInterface, c: Ctx, force = false) {
     if (!(await $.fs.exists(`${c.root}/${f}`))) continue
     const pushed = await git(['rev-list', '-1', '--remotes', '--', f])
     const changed = await git(['status', '--porcelain', '--', f])
-    if (!pushed?.stdout.trim() || !!changed?.stdout.trim()) missing.push(f)
+    // A git answer that didn't come back is no answer: never a reason to say the team can't see it.
+    if (!pushed || pushed.exitCode !== 0 || !changed || changed.exitCode !== 0) continue
+    if (!pushed.stdout.trim() || !!changed.stdout.trim()) missing.push(f)
   }
-  await update($, work, (x): Work => ({ ...x, teamMissing: missing }))
+  const closedFor = (await $.store.get(teamClosedKey(c))) as string | undefined
+  await update($, work, (x): Work => ({ ...x, teamMissing: missing, teamCardClosed: closedFor === missing.join('\n') }))
+}
+
+function teamClosedKey(c: Ctx) { return `teamCardClosed:${c.root}` }
+
+/** Either button closes the team files card, until the list of files changes. */
+async function closeTeamCard($: EngineInterface, c: Ctx, missing: string[]) {
+  await $.store.set(teamClosedKey(c), missing.join('\n'))
+  await update($, work, (x): Work => ({ ...x, teamCardClosed: true }))
 }
 
 async function chooseLocal($: EngineInterface, c: Ctx) {
@@ -1043,7 +1052,7 @@ export const register: Register = (on, options) => {
     if (role === 'manager') {
       const isMe = (p: string) => p === 'me' || p === c.person
       const missing = w0.isMeasured && w0.storageCard !== 'cloud-done' ? (w0.teamMissing ?? []) : []
-      const teamFilesCard = missing.length > 0 && !c.teamCardHidden ? (
+      const teamFilesCard = missing.length > 0 && !w0.teamCardClosed ? (
         <Box flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
           <Text bold>Your team can't use Pigment yet</Text>
           <Text dimColor>{missing.length === 1 ? `${missing[0]} isn't` : `${missing.join(', ')} aren't`} in the repository as they are here. Until {missing.length === 1 ? 'it is' : 'they are'}, nobody else who opens this project is offered Pigment or finds the team server.</Text>
@@ -1051,9 +1060,10 @@ export const register: Register = (on, options) => {
           <Box gap={1}>
             <Button key="team-copy" variant="primary" label="Copy the request" onPress={async () => {
               const r = await $.ui.copy({ text: shareRequest(missing), surface: e.surface })
+              await closeTeamCard($, c, missing)
               $.ui.toast(r.isCopied ? 'Copied. Paste it to Claude in this project.' : `I couldn't copy. Ask Claude to commit ${missing.join(', ')}.`)
             }} />
-            <Button key="team-later" label="Not now" onPress={() => { c.teamCardHidden = true; return update($, work, x => ({ ...x })) }} />
+            <Button key="team-later" label="Not now" onPress={() => closeTeamCard($, c, missing)} />
           </Box>
         </Box>
       ) : null
