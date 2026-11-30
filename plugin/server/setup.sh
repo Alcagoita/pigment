@@ -31,7 +31,7 @@ if [ "$DRY" = "1" ]; then
   say "plan: create a random team key, set it as the Worker secret TEAM_KEY, save it to $KEYFILE (only you can read it)"
   say "plan: deploy the Worker $NAME (workers.dev)"
   say "plan: write $PROJECT/.pigment/config.json with storage \"cloud\" and the server's address"
-  say "plan: add Pigment to $PROJECT/.claude/settings.json, so everyone who opens the project is offered it"
+  say "plan: add Pigment to $PROJECT/.claude/settings.json, so everyone who opens the project is offered it, with a reminder for anyone without it"
   exit 0
 fi
 
@@ -87,13 +87,18 @@ c.version=1;c.storage='cloud';c.provider='cloudflare';c.serverUrl=process.argv[2
 fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')" "$PROJECT/.pigment/config.json" "$URL"
 printf '# Pigment: local numbers never go into git\n*.jsonl\n' > "$PROJECT/.pigment/.gitignore"
 
-# The project's shared Claude Code settings: everyone who opens the folder is offered Pigment.
+# The project's shared Claude Code settings: everyone who opens the folder is offered Pigment, and anyone
+# without it gets a one-line reminder when a session starts. The same as Pigment's withPigment (hooks/lib.ts).
 mkdir -p "$PROJECT/.claude"
+REMINDER='grep -qs '"'"'"pigment@'"'"' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" || echo '"'"'{"systemMessage":"This project counts AI cost per task with Pigment. Install it with /plugin install pigment@pigment, then open the project again."}'"'"''
 node -e "
 const fs=require('fs');const p=process.argv[1];let c={};try{c=JSON.parse(fs.readFileSync(p,'utf8'))}catch{}
 c.extraKnownMarketplaces=Object.assign({},c.extraKnownMarketplaces,{pigment:{source:{source:'github',repo:'Alcagoita/pigment'}}});
 c.enabledPlugins=Object.assign({},c.enabledPlugins,{'pigment@pigment':true});
-fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')" "$PROJECT/.claude/settings.json"
+const hooks=Object.assign({},c.hooks);const start=Array.isArray(hooks.SessionStart)?hooks.SessionStart:[];
+const has=start.some(g=>(g.hooks||[]).some(h=>String(h.command||'').includes('pigment@pigment')));
+hooks.SessionStart=has?start:[...start,{hooks:[{type:'command',command:process.argv[2]}]}];c.hooks=hooks;
+fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')" "$PROJECT/.claude/settings.json" "$REMINDER"
 
 echo
 say "Done. The team server is live at $URL"

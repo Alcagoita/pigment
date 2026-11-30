@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, withPigment, REMINDER_COMMAND, shareRequest, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
 import type { PromptCost } from '../types'
@@ -42,7 +42,7 @@ test('task totals add up across sessions; the sprint lists its tickets', () => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type TestOn = Parameters<Extract<Parameters<typeof test>[1], (...args: any[]) => any>>[1]
 
-function engine(on: TestOn, branch: string | { name: string }, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; setup?: (argv: string[]) => { exitCode: number; stderr?: string }; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
+function engine(on: TestOn, branch: string | { name: string }, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; setup?: (argv: string[]) => { exitCode: number; stderr?: string }; git?: Record<string, { exitCode?: number; stdout: string }>; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
   const store = new Map<string, unknown>()
   on('env.get', (_, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? '/home/t' : undefined }))
   on('fs.exists', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.has(p) || [...files.keys()].some(k => k.startsWith(p + '/')) } })
@@ -87,6 +87,10 @@ function engine(on: TestOn, branch: string | { name: string }, cost: { usd: numb
     if (a.argv[0] === 'sh') {
       opts.runs?.push({ argv: a.argv, stdin: a.init?.stdin })
       files.set('/home/t/.pigment/keys/' + a.argv[a.argv.length - 1] + '.txt', a.init?.stdin ?? '')
+    }
+    if (a.argv[0] === 'git' && a.argv[1] !== 'branch') {
+      const g = opts.git?.[a.argv[1] ?? '']
+      return { value: { exitCode: g ? g.exitCode ?? 0 : 1, stdout: g?.stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     return { value: { exitCode: 0, stdout: (typeof branch === 'string' ? branch : branch.name) + '\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -157,6 +161,7 @@ test('first run asks where to keep the numbers; "Just on this computer" writes t
   await ui.press({ key: 'storage-local' })
   expect(JSON.parse(files.get('/work/app/.pigment/config.json') ?? '{}').storage).toBe('local')
   expect(files.get('/work/app/.pigment/.gitignore')).toMatch(/\*\.jsonl/)
+  expect(JSON.parse(files.get('/work/app/.claude/settings.json') ?? '{}').enabledPlugins).toEqual({ 'pigment@pigment': true })
   const month = [...files.keys()].find(k => k.endsWith('.jsonl'))
   expect(month).toMatch(/\/work\/app\/\.pigment\/me-\d{4}-\d{2}\.jsonl$/)
   const line = JSON.parse((files.get(month!) ?? '').trim())
@@ -545,6 +550,79 @@ test('/pigment manager and /pigment developer switch the view', async ($, on) =>
   expect(sets.length).toBe(1)
   const odd = await $.command.run({ command: 'pigment', args: 'boss' } as never) as { text?: string }
   expect(odd.text).toMatch(/two views/)
+})
+
+test('the project settings that bring the whole team in', () => {
+  const fresh = JSON.parse(withPigment(null))
+  expect(fresh.enabledPlugins).toEqual({ 'pigment@pigment': true })
+  expect(fresh.extraKnownMarketplaces.pigment.source).toEqual({ source: 'github', repo: 'Alcagoita/pigment' })
+  expect(fresh.hooks.SessionStart).toEqual([{ hooks: [{ type: 'command', command: REMINDER_COMMAND }] }])
+  // The same line setup.sh writes: silent with Pigment installed, one line without it.
+  expect(REMINDER_COMMAND).toBe(`grep -qs '"pigment@' "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" || echo '{"systemMessage":"This project counts AI cost per task with Pigment. Install it with /plugin install pigment@pigment, then open the project again."}'`)
+  const theirs = JSON.stringify({ model: 'x', enabledPlugins: { 'a@b': true }, hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo hi' }] }], Stop: [] } })
+  const once = withPigment(theirs)
+  const kept = JSON.parse(once)
+  expect(kept.model).toBe('x')
+  expect(kept.enabledPlugins).toEqual({ 'a@b': true, 'pigment@pigment': true })
+  expect(kept.hooks.Stop).toEqual([])
+  expect(kept.hooks.SessionStart).toHaveLength(2)
+  expect(withPigment(once)).toBe(once) // nothing added twice
+  expect(JSON.parse(withPigment('not json')).enabledPlugins).toEqual({ 'pigment@pigment': true })
+
+  expect(shareRequest(['.claude/settings.json'])).toMatch(/^Please commit `\.claude\/settings\.json` and push it, following this project's rules/)
+  expect(personName(undefined, 'Ana Lima\n')).toBe('Ana Lima')
+  expect(personName(' Rui ', 'Ana Lima')).toBe('Rui')
+  expect(personName('', '')).toBe('me')
+})
+
+test('under the manager, a card until the team files are in the repository, with the request to copy', { options: { role: 'manager' } }, async ($, on) => {
+  const files = new Map([['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'local' })]])
+  let copied = ''
+  engine(on, 'develop', { usd: 0, percent: 10 }, files, [], {
+    git: {
+      'rev-parse': { stdout: 'true\n' },
+      // config.json is on a branch others can pull; settings.json isn't anywhere yet.
+      'rev-list': { stdout: '' },
+      status: { stdout: '' },
+      config: { stdout: 'Ana Lima\n' },
+    },
+  })
+  on('ui.copy', (_, e) => { copied = (e as unknown as { text: string }).text; return { value: { isCopied: true } } })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'pigment', args: '' } as never)
+  // Pigment put itself in the project's settings, with the reminder.
+  const settings = JSON.parse(files.get('/work/app/.claude/settings.json') ?? '{}')
+  expect(settings.enabledPlugins).toEqual({ 'pigment@pigment': true })
+  expect(settings.hooks.SessionStart).toHaveLength(1)
+  const ui = await $.ui.mount({ ...pane('Pigment · app · The sprint'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Your team can't use Pigment yet$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /\.claude\/settings\.json aren't in the repository|\.claude\/settings\.json/ })).toBeTruthy()
+  await ui.press({ key: 'team-copy' })
+  expect(copied).toMatch(/^Please commit `\.pigment\/config\.json`, `\.claude\/settings\.json`/)
+  await ui.press({ key: 'team-later' })
+  expect(await ui.find({ type: 'Text', text: /can't use Pigment yet/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a name from git settings when Your name is empty; it reads as You in the manager view', { options: { role: 'manager' } }, async ($, on) => {
+  const posts: string[] = []
+  const files = new Map([['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'cloud', serverUrl: 'https://pigment-app.team.workers.dev' })], ['/home/t/.pigment/keys/pigment-app.txt', 'k3y-0123456789abcdef\n']])
+  let copied = ''
+  engine(on, 'KAN-55-invite', { usd: 0.5, percent: 10 }, files, posts, {
+    git: { config: { stdout: 'Ana Lima\n' } },
+    fetch: url => (url.endsWith('/v1/live') ? [{ session: 'sess-1', person: 'Ana Lima', ticket: 'KAN-55', usd: 1, lastAt: 1_000_000 }] : []),
+  })
+  on('ui.copy', (_, e) => { copied = (e as unknown as { text: string }).text; return { value: { isCopied: true } } })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'Invite' } as never)
+  await $.turn.complete(finish)
+  expect(posts.some(p => p.includes('/v1/prompt') && p.includes('"person":"Ana Lima"'))).toBe(true)
+  await $.command.run({ command: 'pigment', args: '' } as never)
+  const ui = await $.ui.mount({ ...pane('Pigment · app · The sprint'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^You$/ })).toBeTruthy()
+  await ui.press({ key: 'key-copy' })
+  expect(copied).toBe('k3y-0123456789abcdef')
+  await ui.unmount()
 })
 
 test('the title names the project, then the view', () => {

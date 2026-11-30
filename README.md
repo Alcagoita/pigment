@@ -93,9 +93,9 @@ Whoever sets up the project does this once.
    ```bash
    plugin/server/setup.sh --project /path/to/your/project
    ```
-3. Commit `.pigment/` and `.claude/settings.json`. From then on, **everyone who opens the project in Claude Code is offered Pigment** — no install line to share.
+3. Get `.pigment/` and `.claude/settings.json` into the repository. Until they're on a branch your team pulls, the sprint view shows **Your team can't use Pigment yet**, with a request to copy and paste to Claude: it commits them the way your project does things (branches, tickets, pull requests). From then on, **everyone who opens the project in Claude Code is offered Pigment**, and anyone who said no sees a one-line reminder when a session starts.
 4. Nothing to do for the key on this computer: Pigment finds the one the setup saved and connects by itself. For the sprint list, nothing either if Claude Code has the Atlassian connector signed in; otherwise add the Jira site, project key, email and API token in `/config` under Pigment.
-5. Share the team key with each developer privately: a password manager or a direct message, never the repository or a public channel.
+5. Share the team key with each developer privately: **Copy the team key** in the sprint view copies it without showing it, for a password manager or a direct message. Never the repository or a public channel.
 
 **Updating the team server.** When a Pigment release adds something to the server (0.15.0 added the cost per person), run the setup line again from an up-to-date clone: `plugin/server/setup.sh --project /path/to/your/project`. It finds the database and the saved team key, keeps both, and deploys the new server. Until then, the summary says it couldn't get the cost per person.
 
@@ -105,7 +105,7 @@ The project already has Pigment configured (`.pigment/config.json` is in the rep
 
 1. Open the project in Claude Code and trust the folder. Claude Code offers to install Pigment, because the project asks for it — say yes. (Or install it with the line above.)
 2. Pigment starts by itself, finds the team's server and shows **Developer setup**.
-3. Paste the team key whoever set up the project gave you into the box in the pane and press **Connect**. Pigment checks it with the server and keeps it on your computer only (`~/.pigment/keys/`, readable only by you). Set **Your name** in `/config` under Pigment so you appear by name in the sprint.
+3. Paste the team key whoever set up the project gave you into the box in the pane and press **Connect**. Pigment checks it with the server and keeps it on your computer only (`~/.pigment/keys/`, readable only by you). You appear in the sprint under the name in your git settings (`git config user.name`); set **Your name** in `/config` under Pigment to use another.
 
 That's all. Until the key is in, Pigment counts on your computer and sends it all once it can.
 
@@ -114,7 +114,7 @@ That's all. Until the key is in, Pigment counts on your computer and sends it al
 | Setting | Who | What it does |
 |---|---|---|
 | View | everyone | `developer` or `manager` |
-| Your name | team | How you appear in the sprint view |
+| Your name | team | How you appear in the sprint view; empty, the name in your git settings |
 | Team key | team | The key the team server was set up with (kept in secure storage) |
 | Project folder | optional | Count only sessions inside this folder |
 | Team server | optional | Only for projects without `.pigment/config.json` |
