@@ -9,6 +9,8 @@ export type PromptCost = {
   cacheRead: number
   cacheWrite: number
   contextPercent?: number
+  /** The model that answered it (the main conversation's; a subagent's cost is counted here too). */
+  model?: string
   /** Time actually worked for this prompt: the turn itself, plus reading and thinking before it (up to IDLE_MS). */
   activeMs: number
 }
@@ -26,6 +28,8 @@ export type Work = {
   ticket: string
   sessionUsd: number
   taskUsd: number
+  /** This task's cost by model, on this computer. */
+  taskModels?: Record<string, number>
   hasUnknownPrice: boolean
   contextPercent?: number
   prompts: PromptCost[]
@@ -55,6 +59,8 @@ export type Work = {
 /** One person's numbers on one task (the team server's /v1/people, or the local files). */
 export type PersonTask = {
   person: string; ticket: string; usd: number; prompts: number
+  /** Absent from a server that doesn't keep models yet. */
+  model?: string
   input: number; output: number; cacheRead: number; cacheWrite: number; activeMs: number
 }
 
@@ -65,10 +71,14 @@ export type PersonCost = {
   tokens: number
   /** The part that is cache reads: high means context was reused rather than sent again. */
   cacheRead: number
+  /** Cost by model. */
+  models: Record<string, number>
 }
 
 export type TaskCost = {
   ticket: string; summary?: string; usd: number; prompts: number; lastAt: number
+  /** Cost by model; absent from a server that doesn't keep models yet. */
+  models?: Record<string, number>
   /** First prompt Pigment counted on this ticket. */
   firstAt?: number
   /** Time worked on this ticket in sessions, summed across people and days. */
@@ -88,7 +98,9 @@ export type TaskCost = {
 }
 
 /** One session that has been active recently. */
-export type LiveSession = { session: string; person: string; ticket: string; usd: number; lastAt: number; endedAt?: number }
+export type LiveSession = { session: string; person: string; ticket: string; usd: number; lastAt: number; endedAt?: number
+  /** The model of the session's latest prompt. */
+  model?: string }
 
 /** The sprint, as the manager view draws it. */
 export type Sprint = {

@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, summaryMarkdown, paneTitle, movesBranch, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, summaryMarkdown, modelName, modelsText, paneTitle, movesBranch, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
 import type { PromptCost } from '../types'
@@ -96,7 +96,7 @@ function engine(on: TestOn, branch: string | { name: string }, cost: { usd: numb
 }
 
 const finish = { reason: 'answer', answer: 'Done.', durationMs: 5, isInterrupted: false, turnId: 't1',
-  usage: { input_tokens: 1_000, output_tokens: 400, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 2_000, model: 'm' } } as never
+  usage: { input_tokens: 1_000, output_tokens: 400, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 2_000, model: 'claude-opus-5-5' } } as never
 
 test('Your work: this prompt, this task and this session', async ($, on) => {
   const cost = { usd: 0.5, percent: 30 }
@@ -112,6 +112,8 @@ test('Your work: this prompt, this task and this session', async ($, on) => {
     expect((await ui.find({ type: 'Text', text: /^\$0\.12$/ }))?.text).toBe('$0.12')
     expect((await ui.find({ type: 'Text', text: /^\$0\.62$/ }))?.text).toBe('$0.62')
     expect(await ui.find({ type: 'Button', key: 'optimize' })).toBeFalsy()
+    expect(await ui.find({ type: 'Text', text: /^Opus 5\.5 · 400 written · 90k read from memory$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Opus 5\.5$/ })).toBeTruthy()
     await ui.unmount()
   }
 })
@@ -130,7 +132,8 @@ test('The sprint: by task and working now, on this computer', { options: { role:
     expect(await ui.find({ type: 'Text', text: /^KAN-88$/ })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^\$3\.00$/ })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /1 session working now/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /^You · just now$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^You · Opus 5\.5 · just now$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Opus 5\.5$/ })).toBeTruthy() // By task: the model under KAN-88
     await ui.unmount()
   }
 })
@@ -422,6 +425,19 @@ test('a session moves its own task only when it moves the branch itself', () => 
   expect(movesBranch('git checkout -- src/a.ts')).toBe(true) // harmless: the branch is read again and stays
 })
 
+test('models by name, and by share of cost', () => {
+  expect(modelName('claude-opus-5-5')).toBe('Opus 5.5')
+  expect(modelName('claude-sonnet-4-5-20250929')).toBe('Sonnet 4.5')
+  expect(modelName('claude-opus-4-20250514')).toBe('Opus 4')
+  expect(modelName('claude-opus-5-5[1m]')).toBe('Opus 5.5')
+  expect(modelName('us.anthropic.claude-haiku-5-5')).toBe('Haiku 5.5')
+  expect(modelName('gpt-5')).toBe('gpt-5')
+  expect(modelsText(undefined)).toBe('')
+  expect(modelsText({ 'claude-opus-5-5': 3 })).toBe('Opus 5.5')
+  expect(modelsText({ 'claude-sonnet-5-5': 2, 'claude-opus-5-5': 8 })).toBe('Opus 5.5 80% · Sonnet 5.5 20%')
+  expect(modelsText({ 'claude-opus-5-5': 1, 'claude-opus-5-5[1m]': 1 })).toBe('Opus 5.5')
+})
+
 test('the title names the project, then the view', () => {
   expect(paneTitle('developer', '/Users/ana/Brush')).toBe('Pigment · Brush · Your work')
   expect(paneTitle('manager', '/Users/ana/Brush/', 'Sprint 22')).toBe('Pigment · Brush · Sprint 22')
@@ -431,9 +447,9 @@ test('the title names the project, then the view', () => {
 
 test('cost per person over the sprint\'s tasks, in the summary', () => {
   const H = 3_600_000
-  const line = (person: string, ticket: string, usd: number) => ({ at: 0, session: 's', person, ticket, usd, input: 100, output: 50, cacheRead: 800, cacheWrite: 50, activeMs: H })
-  const rows = peopleFrom([line('Ana', 'KAN-55', 4), line('Ana', 'KAN-55', 6), line('Ana', 'KAN-88', 1), line('Rui', 'KAN-88', 20), line('Rui', 'KAN-1', 99)])
-  expect(rows.find(r => r.person === 'Ana' && r.ticket === 'KAN-55')).toEqual({ person: 'Ana', ticket: 'KAN-55', usd: 10, prompts: 2, input: 200, output: 100, cacheRead: 1600, cacheWrite: 100, activeMs: 2 * H })
+  const line = (person: string, ticket: string, usd: number, model = 'claude-opus-5-5') => ({ at: 0, session: 's', person, ticket, usd, input: 100, output: 50, cacheRead: 800, cacheWrite: 50, activeMs: H, model })
+  const rows = peopleFrom([line('Ana', 'KAN-55', 4), line('Ana', 'KAN-55', 6), line('Ana', 'KAN-88', 1, 'claude-sonnet-5-5'), line('Rui', 'KAN-88', 20), line('Rui', 'KAN-1', 99)])
+  expect(rows.find(r => r.person === 'Ana' && r.ticket === 'KAN-55')).toEqual({ person: 'Ana', ticket: 'KAN-55', model: 'claude-opus-5-5', usd: 10, prompts: 2, input: 200, output: 100, cacheRead: 1600, cacheWrite: 100, activeMs: 2 * H })
   // KAN-1 is not in this sprint, so Rui's $99 on it doesn't count.
   const people = peopleCost(rows, ['KAN-55', 'KAN-88'])
   expect(people.map(p => [p.person, p.usd, p.prompts, p.tasks, p.tokens, p.cacheRead])).toEqual([
@@ -444,8 +460,8 @@ test('cost per person over the sprint\'s tasks, in the summary', () => {
   const opts = { hasEnded: true, writtenAt: 0 }
   const sum = summaryMarkdown('Sprint 21', tasks, { ...opts, people })
   expect(sum.text).toMatch(/## By person/)
-  expect(sum.text).toMatch(/\| Rui \| \$20\.00 \| 1k \| 80% \| 1 \| 1h \| 1 \|/)
-  expect(sum.text).toMatch(/\| Ana \| \$11\.00 \| 3k \| 80% \| 3 \| 3h \| 2 \|/)
+  expect(sum.text).toMatch(/\| Rui \| \$20\.00 \| 1k \| 80% \| 1 \| 1h \| 1 \| Opus 5\.5 \|/)
+  expect(sum.text).toMatch(/\| Ana \| \$11\.00 \| 3k \| 80% \| 3 \| 3h \| 2 \| Opus 5\.5 91% · Sonnet 5\.5 9% \|/)
   expect(sum.text.indexOf('Rui')).toBeLessThan(sum.text.indexOf('| Ana'))
   expect(summaryMarkdown('Sprint 21', tasks, { ...opts, people: null }).text).toMatch(/couldn't get the cost per person/)
   expect(summaryMarkdown('Sprint 21', tasks, opts).text).not.toMatch(/By person/)

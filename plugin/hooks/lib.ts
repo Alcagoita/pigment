@@ -116,12 +116,38 @@ export function ago(ms: number): string {
 export const emptyLedger = (): Ledger => ({ tasks: {}, sessions: {} })
 
 /** Adds one prompt to the ledger: its task's total and its session's running cost. */
+/** Adds a cost to a model's share; a prompt with no model adds nothing. */
+export function addModel(models: Record<string, number> | undefined, model: string | undefined, usd: number): Record<string, number> | undefined {
+  if (!model) return models
+  return { ...models, [model]: (models?.[model] ?? 0) + usd }
+}
+
 export function addPrompt(l: Ledger, row: PromptCost, session: string, person: string, sessionUsd: number): Ledger {
   const t = l.tasks[row.ticket] ?? { ticket: row.ticket, usd: 0, prompts: 0, lastAt: 0 }
+  const models = addModel(t.models, row.model, row.usd)
   return {
-    tasks: { ...l.tasks, [row.ticket]: { ...t, usd: t.usd + row.usd, prompts: t.prompts + 1, lastAt: row.at, firstAt: t.firstAt ?? row.at, activeMs: (t.activeMs ?? 0) + row.activeMs } },
-    sessions: { ...l.sessions, [session]: { session, person, ticket: row.ticket, usd: sessionUsd, lastAt: row.at } },
+    tasks: { ...l.tasks, [row.ticket]: { ...t, usd: t.usd + row.usd, prompts: t.prompts + 1, lastAt: row.at, firstAt: t.firstAt ?? row.at, activeMs: (t.activeMs ?? 0) + row.activeMs, ...(models ? { models } : {}) } },
+    sessions: { ...l.sessions, [session]: { session, person, ticket: row.ticket, usd: sessionUsd, lastAt: row.at, ...(row.model ? { model: row.model } : {}) } },
   }
+}
+
+/** "Opus 5.5" from claude-opus-5-5 (a date or a [1m] after it is left out); any other id as it is. */
+export function modelName(id: string): string {
+  const m = /(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?=$|[-@\[])/i.exec(id)
+  if (!m) return id
+  const family = m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1).toLowerCase()
+  return `${family} ${m[2]}${m[3] ? '.' + m[3] : ''}`
+}
+
+/** "Opus 5.5" for one model; "Opus 5.5 80% · Sonnet 5.5 20%" by share of cost for several. */
+export function modelsText(models: Record<string, number> | undefined): string {
+  const named = new Map<string, number>()
+  for (const [id, n] of Object.entries(models ?? {})) named.set(modelName(id), (named.get(modelName(id)) ?? 0) + n)
+  const rows = [...named.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  if (rows.length <= 1) return rows[0]?.[0] ?? ''
+  const total = rows.reduce((n, [, v]) => n + v, 0)
+  if (total <= 0) return rows.map(([name]) => name).join(' · ')
+  return rows.map(([name, v]) => `${name} ${Math.round((v / total) * 100)}%`).join(' · ')
 }
 
 /** Keeps the ledger small: sessions idle for a week are dropped. Tasks stay. */
@@ -212,6 +238,7 @@ export type Line = {
   at: number; session: string; person: string; ticket: string; usd: number
   input: number; output: number; cacheRead: number; cacheWrite: number
   activeMs: number
+  model?: string
 }
 
 export function toLine(row: PromptCost, session: string, person: string): Line {
@@ -219,6 +246,7 @@ export function toLine(row: PromptCost, session: string, person: string): Line {
     at: row.at, session, person, ticket: row.ticket, usd: row.usd,
     input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite,
     activeMs: row.activeMs,
+    ...(row.model ? { model: row.model } : {}),
   }
 }
 
@@ -245,9 +273,11 @@ export function fromLines(lines: Line[]): { tasks: TaskCost[]; sessions: LiveSes
   const sessions = new Map<string, LiveSession>()
   for (const l of lines) {
     const t = tasks.get(l.ticket) ?? { ticket: l.ticket, usd: 0, prompts: 0, lastAt: 0 }
-    tasks.set(l.ticket, { ...t, usd: t.usd + l.usd, prompts: t.prompts + 1, lastAt: Math.max(t.lastAt, l.at), firstAt: Math.min(t.firstAt ?? l.at, l.at), activeMs: (t.activeMs ?? 0) + (l.activeMs ?? 0) })
+    const models = addModel(t.models, l.model, l.usd)
+    tasks.set(l.ticket, { ...t, usd: t.usd + l.usd, prompts: t.prompts + 1, lastAt: Math.max(t.lastAt, l.at), firstAt: Math.min(t.firstAt ?? l.at, l.at), activeMs: (t.activeMs ?? 0) + (l.activeMs ?? 0), ...(models ? { models } : {}) })
     const s = sessions.get(l.session) ?? { session: l.session, person: l.person, ticket: l.ticket, usd: 0, lastAt: 0 }
-    sessions.set(l.session, { ...s, ticket: l.at >= s.lastAt ? l.ticket : s.ticket, usd: s.usd + l.usd, lastAt: Math.max(s.lastAt, l.at) })
+    const isLatest = l.at >= s.lastAt
+    sessions.set(l.session, { ...s, ticket: isLatest ? l.ticket : s.ticket, usd: s.usd + l.usd, lastAt: Math.max(s.lastAt, l.at), ...(isLatest && l.model ? { model: l.model } : {}) })
   }
   return { tasks: [...tasks.values()], sessions: [...sessions.values()] }
 }
@@ -256,8 +286,8 @@ export function fromLines(lines: Line[]): { tasks: TaskCost[]; sessions: LiveSes
 export function peopleFrom(lines: Line[]): PersonTask[] {
   const rows = new Map<string, PersonTask>()
   for (const l of lines) {
-    const k = `${l.person}\u0000${l.ticket}`
-    const r = rows.get(k) ?? { person: l.person, ticket: l.ticket, usd: 0, prompts: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, activeMs: 0 }
+    const k = `${l.person}\u0000${l.ticket}\u0000${l.model ?? ''}`
+    const r = rows.get(k) ?? { person: l.person, ticket: l.ticket, ...(l.model ? { model: l.model } : {}), usd: 0, prompts: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, activeMs: 0 }
     rows.set(k, {
       ...r, usd: r.usd + l.usd, prompts: r.prompts + 1, input: r.input + (l.input ?? 0), output: r.output + (l.output ?? 0),
       cacheRead: r.cacheRead + (l.cacheRead ?? 0), cacheWrite: r.cacheWrite + (l.cacheWrite ?? 0), activeMs: r.activeMs + (l.activeMs ?? 0),
@@ -272,12 +302,12 @@ export function peopleCost(rows: PersonTask[], tickets: string[]): PersonCost[] 
   const by = new Map<string, PersonCost & { seen: Set<string> }>()
   for (const r of rows) {
     if (!wanted.has(r.ticket)) continue
-    const p = by.get(r.person) ?? { person: r.person, usd: 0, prompts: 0, activeMs: 0, tasks: 0, tokens: 0, cacheRead: 0, seen: new Set<string>() }
+    const p = by.get(r.person) ?? { person: r.person, usd: 0, prompts: 0, activeMs: 0, tasks: 0, tokens: 0, cacheRead: 0, models: {}, seen: new Set<string>() }
     p.seen.add(r.ticket)
     by.set(r.person, {
       ...p, usd: p.usd + (r.usd ?? 0), prompts: p.prompts + (r.prompts ?? 0), activeMs: p.activeMs + (r.activeMs ?? 0),
       tokens: p.tokens + (r.input ?? 0) + (r.output ?? 0) + (r.cacheRead ?? 0) + (r.cacheWrite ?? 0),
-      cacheRead: p.cacheRead + (r.cacheRead ?? 0), tasks: p.seen.size,
+      cacheRead: p.cacheRead + (r.cacheRead ?? 0), tasks: p.seen.size, models: addModel(p.models, r.model, r.usd ?? 0) ?? p.models,
     })
   }
   return [...by.values()].map(({ seen: _, ...p }) => p).sort((a, b) => b.usd - a.usd || a.person.localeCompare(b.person))
@@ -481,7 +511,7 @@ export function summaryMarkdown(
     .map(t => {
       const est = t.estimateMs ? duration(t.estimateMs) : ''
       const state = t.stage === 'done' || t.doneAt !== undefined ? 'done' : t.stage === 'doing' ? 'in development' : 'to do'
-      return `| ${t.ticket} | ${(t.summary ?? '').replace(/\|/g, '/')} | ${usd(t.usd)} | ${t.prompts} | ${t.activeMs ? duration(t.activeMs) : ''} | ${est} | ${state} |`
+      return `| ${t.ticket} | ${(t.summary ?? '').replace(/\|/g, '/')} | ${usd(t.usd)} | ${t.prompts} | ${t.activeMs ? duration(t.activeMs) : ''} | ${est} | ${state} | ${modelsText(t.models)} |`
     })
   const text = [
     `# ${name}${opts.hasEnded ? '' : ' (so far)'}`,
@@ -494,8 +524,8 @@ export function summaryMarkdown(
     `- **Worked time:** ${duration(activeMs)} (time in sessions; pauses over 15 minutes don't count)`,
     `- **Tasks:** ${tasks.length}, ${tasks.filter(t => t.stage === 'done' || t.doneAt !== undefined).length} done`,
     '',
-    '| Task | Summary | Cost | Prompts | Worked | Estimate | State |',
-    '|---|---|---|---|---|---|---|',
+    '| Task | Summary | Cost | Prompts | Worked | Estimate | State | Models |',
+    '|---|---|---|---|---|---|---|---|',
     ...rows,
     '',
     ...peopleSection(opts.people),
@@ -513,9 +543,9 @@ function peopleSection(people: PersonCost[] | null | undefined): string[] {
     '',
     'Tokens count everything sent and received. Cache reads are context reused rather than sent again; they cost far less.',
     '',
-    '| Person | Cost | Tokens | Cache reads | Prompts | Worked | Tasks |',
-    '|---|---|---|---|---|---|---|',
-    ...people.map(p => `| ${p.person.replace(/\|/g, '/')} | ${usd(p.usd)} | ${tokens(p.tokens)} | ${share(p.cacheRead, p.tokens)} | ${p.prompts} | ${p.activeMs ? duration(p.activeMs) : ''} | ${p.tasks} |`),
+    '| Person | Cost | Tokens | Cache reads | Prompts | Worked | Tasks | Models |',
+    '|---|---|---|---|---|---|---|---|',
+    ...people.map(p => `| ${p.person.replace(/\|/g, '/')} | ${usd(p.usd)} | ${tokens(p.tokens)} | ${share(p.cacheRead, p.tokens)} | ${p.prompts} | ${p.activeMs ? duration(p.activeMs) : ''} | ${p.tasks} | ${modelsText(p.models)} |`),
     '',
   ]
 }
