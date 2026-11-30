@@ -162,6 +162,13 @@ export type ProjectConfig = {
   jira?: { site: string; project: string }
 }
 
+/** The pane's title: the project first, so it's always clear whose numbers these are. */
+export function paneTitle(role: 'developer' | 'manager', root: string, sprintName?: string): string {
+  const project = root.replace(/\/+$/, '').split('/').pop() || ''
+  const view = role === 'developer' ? 'Your work' : sprintName || 'The sprint'
+  return ['Pigment', project, view].filter(Boolean).join(' · ')
+}
+
 /** What this session can do with the numbers right now. */
 export type StorageStatus = 'unchosen' | 'local' | 'cloud' | 'cloud-needs-key'
 

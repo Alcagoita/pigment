@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, summaryMarkdown, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, summaryMarkdown, paneTitle, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
 import type { PromptCost } from '../types'
@@ -389,6 +389,13 @@ test('worklog and summary helpers', () => {
   expect(sum.text).toMatch(/- \*\*Worked time:\*\* 1d 7h/)
   expect(sum.text).toMatch(/\| KAN-88 \|  \| \$33\.10 \| 90 \| 1d 2h \|  \| in development \|/)
   expect(sum.text).toMatch(/\| KAN-55 \| Invite \/ link \| \$10\.00 \| 30 \| 5h \| 6h \| done \|/)
+})
+
+test('the title names the project, then the view', () => {
+  expect(paneTitle('developer', '/Users/ana/Brush')).toBe('Pigment · Brush · Your work')
+  expect(paneTitle('manager', '/Users/ana/Brush/', 'Sprint 22')).toBe('Pigment · Brush · Sprint 22')
+  expect(paneTitle('manager', '/Users/ana/brush-frame')).toBe('Pigment · brush-frame · The sprint')
+  expect(paneTitle('developer', '')).toBe('Pigment · Your work')
 })
 
 test('cost per person over the sprint\'s tasks, in the summary', () => {

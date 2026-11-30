@@ -4,13 +4,12 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
   activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, MIN_LOG_MS, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
+  isLogStatus, jiraStarted, MIN_LOG_MS, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, paneTitle, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import { figureCells, figureSvg } from './figures'
 import type { JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
 
 const PANE = 'pigment'
-const TITLES: Record<Role, string> = { developer: 'Pigment · Your work', manager: 'Pigment · The sprint' }
 const REFRESH_MS = 15_000
 const HEARTBEAT_MS = 15_000
 
@@ -477,8 +476,8 @@ async function doRefresh($: EngineInterface, c: Ctx) {
   }
   await update($, sprint, x => ({ ...next, summary: x?.summary }))
 
-  // "Pigment · Sprint 22" while a sprint is open; "Pigment · The sprint" otherwise.
-  const title = js?.name ? `Pigment · ${js.name}` : TITLES.manager
+  // "Pigment · Brush · Sprint 22" while a sprint is open; "Pigment · Brush · The sprint" otherwise.
+  const title = paneTitle('manager', c.root, js?.name)
   if (title !== c.title) {
     c.title = title
     void $.ui.open({ id: PANE, title })
@@ -571,7 +570,7 @@ export const register: Register = (on, options) => {
     }))
 
     await $.command.register({ name: 'pigment', description: 'Show what your work, your task and the sprint cost' })
-    if (isMeasured || role === 'manager') void $.ui.open({ id: PANE, title: TITLES[role] })
+    if (isMeasured || role === 'manager') void $.ui.open({ id: PANE, title: c.title || paneTitle(role, c.root) })
     void checkLogOffer($, c, true)
     if (role === 'manager') {
       void refreshSprint($, c)
@@ -581,7 +580,7 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: 'pigment' }, async $ => {
-    await $.ui.open({ id: PANE, title: TITLES[role] })
+    await $.ui.open({ id: PANE, title: c.title || paneTitle(role, c.root) })
     if (role === 'manager') await refreshSprint($, c)
     return { text: role === 'manager' ? 'The sprint view is open.' : 'Your work view is open.' }
   })
