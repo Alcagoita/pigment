@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
   activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, MIN_LOG_MS, logOfferMs, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
+  isLogStatus, jiraStarted, MIN_LOG_MS, logOfferMs, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import { figureCells, figureSvg } from './figures'
 import type { BranchOwner, JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
@@ -65,6 +65,9 @@ type Ctx = {
   ticket: string
   /** The folder the ticket was read in. */
   ticketRoot: string
+  teamCheckedAt: number
+  /** "Not now" on the team files card: until this session ends. */
+  teamCardHidden?: boolean
   /** With no ticket: the one another session in this folder holds. */
   heldTicket?: string
 }
@@ -389,7 +392,39 @@ async function setupCloud($: EngineInterface, c: Ctx) {
   await loadConfig($, c)
   const left = await flush($, c)
   await update($, work, (x): Work => ({ ...x, storage: c.status, waiting: left, storageCard: 'cloud-done', setupError: undefined, serverUrl: c.server || undefined }))
+  void checkTeam($, c, true)
   if (c.role === 'manager') void refreshSprint($, c)
+}
+
+/** Puts Pigment in the project's shared `.claude/settings.json` (the install offer and the reminder), when it isn't there yet. */
+async function writeProjectSettings($: EngineInterface, c: Ctx) {
+  const path = `${c.root}/.claude/settings.json`
+  const text = (await $.fs.exists(path)) ? await $.fs.read(path) : null
+  const next = withPigment(text)
+  if (next !== text) await $.fs.write(path, next)
+}
+
+/**
+ * Whether the team can see Pigment: each team file must be on a branch others can pull, as it is here.
+ * Only in a git project that has chosen where its numbers go; the answer shows in the manager view.
+ */
+async function checkTeam($: EngineInterface, c: Ctx, force = false) {
+  const now = await $.clock.now()
+  if (!force && now - c.teamCheckedAt < 5 * 60_000) return
+  c.teamCheckedAt = now
+  if (c.status === 'unchosen') return
+  const git = (args: string[]) => $.process.run(['git', ...args], { cwd: c.root }).catch(() => null)
+  const repo = await git(['rev-parse', '--is-inside-work-tree'])
+  if (!repo || repo.exitCode !== 0) return
+  await writeProjectSettings($, c)
+  const missing: string[] = []
+  for (const f of TEAM_FILES) {
+    if (!(await $.fs.exists(`${c.root}/${f}`))) continue
+    const pushed = await git(['rev-list', '-1', '--remotes', '--', f])
+    const changed = await git(['status', '--porcelain', '--', f])
+    if (!pushed?.stdout.trim() || !!changed?.stdout.trim()) missing.push(f)
+  }
+  await update($, work, (x): Work => ({ ...x, teamMissing: missing }))
 }
 
 async function chooseLocal($: EngineInterface, c: Ctx) {
@@ -399,6 +434,8 @@ async function chooseLocal($: EngineInterface, c: Ctx) {
   await loadConfig($, c)
   const left = await flush($, c)
   await update($, work, (x): Work => ({ ...x, storage: c.status, waiting: left, storageCard: 'hidden' }))
+  await writeProjectSettings($, c)
+  void checkTeam($, c, true)
   $.ui.toast('Done. I\'ll keep the numbers in .pigment/ in this project, out of git.')
 }
 
@@ -488,6 +525,7 @@ async function refreshSprint($: EngineInterface, c: Ctx): Promise<void> {
 }
 
 async function doRefresh($: EngineInterface, c: Ctx) {
+  void checkTeam($, c)
   const now = await $.clock.now()
   let note: string | undefined
   let js: JiraSprint | null = null
@@ -600,6 +638,7 @@ export const register: Register = (on, options) => {
     lastStatusCheck: 0,
     ticket: NO_TICKET,
     ticketRoot: '',
+    teamCheckedAt: -Infinity,
     title: '',
   }
   const role = c.role
@@ -608,6 +647,10 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     c.root = await $.session.root()
     c.sessionId = await $.session.id()
+    if (!(c.o.person ?? '').trim()) {
+      const g = await $.process.run(['git', 'config', 'user.name'], { cwd: c.root }).catch(() => null)
+      c.person = personName(c.o.person, g && g.exitCode === 0 ? g.stdout : '')
+    }
     const isMeasured = isInside(c.root, c.folder)
     const ticket = isMeasured ? await settleTicket($, c) : NO_TICKET
     const l = isMeasured ? await loadLedger($, c) : emptyLedger()
@@ -640,6 +683,7 @@ export const register: Register = (on, options) => {
     if (isMeasured || role === 'manager') void $.ui.open({ id: PANE, title: c.title || paneTitle(role, c.root) })
     void checkLogOffer($, c, true)
     if (role === 'manager') {
+      if (isMeasured) void checkTeam($, c, true)
       void refreshSprint($, c)
       $.clock.every(REFRESH_MS, () => void refreshSprint($, c))
     }
@@ -656,7 +700,10 @@ export const register: Register = (on, options) => {
     }
     if ((e as { args?: string }).args?.trim() && !asked) return { text: 'I know two views: /pigment manager for the sprint, /pigment developer for your work.' }
     await $.ui.open({ id: PANE, title: c.title || paneTitle(role, c.root) })
-    if (role === 'manager') await refreshSprint($, c)
+    if (role === 'manager') {
+      if ((await read($, work)).isMeasured) await checkTeam($, c, true)
+      await refreshSprint($, c)
+    }
     return { text: role === 'manager' ? 'The sprint view is open.' : 'Your work view is open.' }
   })
 
@@ -894,7 +941,7 @@ export const register: Register = (on, options) => {
     if (w0.isMeasured && w0.storageCard === 'cloud-done') {
       storageCard = cloudCard([
         <Text bold>Your team server is ready</Text>,
-        <Text dimColor>Commit .pigment/ and .claude/settings.json: everyone who opens this project is then offered Pigment, already pointed at it.</Text>,
+        <Text dimColor>Next, the project's Pigment files go into the repository, so everyone who opens it is offered Pigment and finds this server. The sprint view will remind you until they're there.</Text>,
         <Text dimColor>The team key is saved on this computer, in ~/.pigment/keys/, and nobody else has it. Give it to each developer privately, in a password manager or a direct message.</Text>,
         <Box gap={1}><Button key="storage-done" label="Got it" onPress={() => update($, work, (x): Work => ({ ...x, storageCard: 'hidden' }))} /></Box>,
       ])
@@ -994,6 +1041,22 @@ export const register: Register = (on, options) => {
 
     // ── Manager: The sprint ──────────────────────────────────────────
     if (role === 'manager') {
+      const isMe = (p: string) => p === 'me' || p === c.person
+      const missing = w0.isMeasured && w0.storageCard !== 'cloud-done' ? (w0.teamMissing ?? []) : []
+      const teamFilesCard = missing.length > 0 && !c.teamCardHidden ? (
+        <Box flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
+          <Text bold>Your team can't use Pigment yet</Text>
+          <Text dimColor>{missing.length === 1 ? `${missing[0]} isn't` : `${missing.join(', ')} aren't`} in the repository as they are here. Until {missing.length === 1 ? 'it is' : 'they are'}, nobody else who opens this project is offered Pigment or finds the team server.</Text>
+          <Text dimColor>Claude can commit {missing.length === 1 ? 'it' : 'them'} the way this project does things. Copy the request and paste it here.</Text>
+          <Box gap={1}>
+            <Button key="team-copy" variant="primary" label="Copy the request" onPress={async () => {
+              const r = await $.ui.copy({ text: shareRequest(missing), surface: e.surface })
+              $.ui.toast(r.isCopied ? 'Copied. Paste it to Claude in this project.' : `I couldn't copy. Ask Claude to commit ${missing.join(', ')}.`)
+            }} />
+            <Button key="team-later" label="Not now" onPress={() => { c.teamCardHidden = true; return update($, work, x => ({ ...x })) }} />
+          </Box>
+        </Box>
+      ) : null
       const s = await read($, sprint)
       if (!s) return <Text dimColor>Gathering the sprint…</Text>
       const now = await $.clock.now()
@@ -1016,7 +1079,7 @@ export const register: Register = (on, options) => {
                     ? (Raster ? <Raster key={`dev-${i}`} {...figureCells('developer')} /> : null)
                     : (Svg ? <Svg source={figureSvg('developer', 2)} alt={`${d.person}, working on ${d.tickets.join(' and ')}`} /> : null)}
                   <Box flexDirection="column">
-                    <Text weight="semibold">{d.person === 'me' ? 'You' : d.person}</Text>
+                    <Text weight="semibold">{isMe(d.person) ? 'You' : d.person}</Text>
                     <Text dimColor mono size="caption">{d.tickets.join(' · ')}</Text>
                     {d.model ? <Text dimColor size="caption">{modelName(d.model)}</Text> : null}
                   </Box>
@@ -1032,13 +1095,14 @@ export const register: Register = (on, options) => {
           </Box>
         ) : null,
       ])
-      const quiet = (s.quiet ?? []).map(q => `${q.person === 'me' ? 'Your' : `${q.person}'s`} session on ${q.ticket} has been quiet for ${duration(now - q.lastAt)}.`)
+      const quiet = (s.quiet ?? []).map(q => `${isMe(q.person) ? 'Your' : `${q.person}'s`} session on ${q.ticket} has been quiet for ${duration(now - q.lastAt)}.`)
       const where = s.where === 'team' ? 'the team server' : s.where
       return (
         <Box flexDirection="column" gap={2}>
           {headerFor(s.name ?? 'The sprint')}
           {divider}
           {storageCard}
+          {teamFilesCard}
           {stack([
             teamCard,
             <Box flexDirection="column" gap={1}>
@@ -1085,18 +1149,23 @@ export const register: Register = (on, options) => {
             s.live.length > 0 ? section([
               heading(`${s.live.length} ${s.live.length === 1 ? 'session' : 'sessions'} working now`),
               fold('live', s.live.map(l => item(l.ticket, usd(l.usd), {
-                note: [l.person === 'me' ? 'You' : l.person, l.model ? modelName(l.model) : '', ago(now - l.lastAt)].filter(Boolean).join(' · '), isMono: true,
+                note: [isMe(l.person) ? 'You' : l.person, l.model ? modelName(l.model) : '', ago(now - l.lastAt)].filter(Boolean).join(' · '), isMono: true,
               }))),
             ]) : null,
           ])}
           {divider}
           {sessionSection(`${promptCount} ${promptCount === 1 ? 'prompt' : 'prompts'} in this session`)}
-          {s.tasks.length > 0 && (
-            <Box flexDirection="row">
-              <Button key="summary-now" label="Write a summary now" onPress={async () => {
+          {(s.tasks.length > 0 || (c.hasServer && c.teamKey)) && (
+            <Box flexDirection="row" gap={1}>
+              {s.tasks.length > 0 && <Button key="summary-now" label="Write a summary now" onPress={async () => {
                 const path = await writeSummary($, c, s.name ?? 'The last two weeks', s.tasks, {}, false)
                 $.ui.toast(`Saved to ${path}.`)
-              }} />
+              }} />}
+              {c.hasServer && c.teamKey ? <Button key="key-copy" label="Copy the team key" onPress={async () => {
+                // Copied, never shown: for a password manager or a direct message.
+                const r = await $.ui.copy({ text: c.teamKey, surface: e.surface })
+                $.ui.toast(r.isCopied ? 'Copied the team key. Send it to each developer privately: a password manager or a direct message.' : "I couldn't copy it. It's saved on this computer in ~/.pigment/keys/.")
+              }} /> : null}
             </Box>
           )}
           {footnotes([

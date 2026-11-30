@@ -55,6 +55,8 @@ export type Work = {
   /** Rows waiting to be written to the chosen place. */
   waiting: number
   storageCard: 'ask' | 'cloud-help' | 'cloud-busy' | 'cloud-done' | 'cloud-failed' | 'hidden'
+  /** The team files not yet in the repository as they are here (manager view). */
+  teamMissing?: string[]
   /** Why the one-button server setup stopped, in a line. */
   setupError?: string
 }
