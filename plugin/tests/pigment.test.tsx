@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, summaryMarkdown, paneTitle, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, summaryMarkdown, paneTitle, movesBranch, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
 import type { PromptCost } from '../types'
@@ -42,7 +42,7 @@ test('task totals add up across sessions; the sprint lists its tickets', () => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type TestOn = Parameters<Extract<Parameters<typeof test>[1], (...args: any[]) => any>>[1]
 
-function engine(on: TestOn, branch: string, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
+function engine(on: TestOn, branch: string | { name: string }, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
   const store = new Map<string, unknown>()
   on('env.get', (_, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? '/home/t' : undefined }))
   on('fs.exists', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.has(p) || [...files.keys()].some(k => k.startsWith(p + '/')) } })
@@ -84,7 +84,7 @@ function engine(on: TestOn, branch: string, cost: { usd: number; percent: number
       opts.runs?.push({ argv: a.argv, stdin: a.init?.stdin })
       files.set('/home/t/.pigment/keys/' + a.argv[a.argv.length - 1] + '.txt', a.init?.stdin ?? '')
     }
-    return { value: { exitCode: 0, stdout: branch + '\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: 0, stdout: (typeof branch === 'string' ? branch : branch.name) + '\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('store.get', (_, e) => ({ value: store.get((e as unknown as { key: string }).key) }))
   on('store.set', (_, e) => { const a = e as unknown as { key: string; value: unknown }; store.set(a.key, a.value); return { value: undefined } })
@@ -389,6 +389,37 @@ test('worklog and summary helpers', () => {
   expect(sum.text).toMatch(/- \*\*Worked time:\*\* 1d 7h/)
   expect(sum.text).toMatch(/\| KAN-88 \|  \| \$33\.10 \| 90 \| 1d 2h \|  \| in development \|/)
   expect(sum.text).toMatch(/\| KAN-55 \| Invite \/ link \| \$10\.00 \| 30 \| 5h \| 6h \| done \|/)
+})
+
+test('another session switching the shared checkout doesn\'t move this session\'s task', async ($, on) => {
+  const branch = { name: 'KAN-55-invite-link' }
+  engine(on, branch, { usd: 0.5, percent: 30 })
+  on('tool.run', () => ({ result: '' }) as never)
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  branch.name = 'KAN-502-motoring' // another session in /work/app ran git checkout
+  await $.prompt.submit({ text: 'Keep going' } as never)
+  let ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^This task · KAN-55$/ })).toBeTruthy()
+  await ui.unmount()
+  // This session moves the branch itself: now it is its task.
+  await $.tool.call({ tool: 'Bash', command: 'git checkout KAN-502-motoring' } as never)
+  await $.prompt.submit({ text: 'On to motoring' } as never)
+  ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^This task · KAN-502$/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a session moves its own task only when it moves the branch itself', () => {
+  expect(movesBranch('git checkout -b KAN-12-thing')).toBe(true)
+  expect(movesBranch('git switch develop')).toBe(true)
+  expect(movesBranch('git fetch && git checkout KAN-9')).toBe(true)
+  expect(movesBranch('gh pr checkout 42')).toBe(true)
+  expect(movesBranch('git worktree add ../w KAN-3')).toBe(true)
+  // In another folder: not this project's branch.
+  expect(movesBranch('cd ~/pigment && git checkout -b fix')).toBe(false)
+  expect(movesBranch('git -C ~/pigment switch main')).toBe(false)
+  expect(movesBranch('git status')).toBe(false)
+  expect(movesBranch('git checkout -- src/a.ts')).toBe(true) // harmless: the branch is read again and stays
 })
 
 test('the title names the project, then the view', () => {
