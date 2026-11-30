@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sets up Pigment's team server on Cloudflare (Workers + D1, free plan) and points a project at it.
-# Usage: server/setup.sh --project /path/to/project [--name pigment-<project>] [--dry-run]
+# Usage: setup.sh --project /path/to/project [--name pigment-<project>] [--dry-run]
 #
 # You only log in (npx wrangler login opens your browser). The script then creates the database,
 # its tables, a random team key and the Worker, writes .pigment/config.json in the project, and
@@ -77,7 +77,7 @@ fi
 
 say "Deploying…"
 URL="$(cd "$WORK" && $W deploy 2>&1 | grep -Eo 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -1)"
-[ -n "$URL" ] || { echo "The deploy did not report a workers.dev address. Run 'npx wrangler deploy' in server/ to see why." >&2; exit 1; }
+[ -n "$URL" ] || { echo "The deploy did not report a workers.dev address. Run 'npx wrangler deploy' in Pigment's server folder to see why." >&2; exit 1; }
 (cd "$WORK" && $W secret put TEAM_KEY < "$KEYFILE" >/dev/null)
 
 mkdir -p "$PROJECT/.pigment"
@@ -98,5 +98,5 @@ fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')" "$PROJECT/.claude/settings.js
 echo
 say "Done. The team server is live at $URL"
 say "Commit .pigment/ and .claude/settings.json: everyone who opens the project is then offered Pigment, already pointed at this server."
-say "The team key is saved in $KEYFILE — only you can read it."
-say "Open that file, add the key in /config under Pigment (Team key), and share it with your team privately (not in the repo, not in a public chat)."
+say "The team key is saved in $KEYFILE, readable only by you. Pigment on this computer finds it by itself."
+say "Give it to each developer privately (a password manager or a direct message, never the repository or a public chat)."

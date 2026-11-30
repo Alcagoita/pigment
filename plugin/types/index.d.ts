@@ -54,7 +54,9 @@ export type Work = {
   sessionId?: string
   /** Rows waiting to be written to the chosen place. */
   waiting: number
-  storageCard: 'ask' | 'cloud-help' | 'hidden'
+  storageCard: 'ask' | 'cloud-help' | 'cloud-busy' | 'cloud-done' | 'cloud-failed' | 'hidden'
+  /** Why the one-button server setup stopped, in a line. */
+  setupError?: string
 }
 
 /** One task's total. */

@@ -374,6 +374,24 @@ async function migrate($: EngineInterface, c: Ctx) {
 }
 
 /** "Just on this computer": a shared config saying so, and a .gitignore that keeps the numbers out of git. */
+/** "Set it up": the team server on the person's own Cloudflare account, with the script Pigment ships. They only log in. */
+async function setupCloud($: EngineInterface, c: Ctx) {
+  const fail = (setupError: string) => update($, work, (x): Work => ({ ...x, storageCard: 'cloud-failed', setupError }))
+  const node = await $.process.run(['sh', '-c', 'command -v npx']).catch(() => null)
+  if (!node || node.exitCode !== 0) return fail('Node.js is needed first, from nodejs.org. Install it, then press Set it up again.')
+  await update($, work, (x): Work => ({ ...x, storageCard: 'cloud-busy', setupError: undefined }))
+  const r = await $.process.run(['bash', `${$.plugin.root}/server/setup.sh`, '--project', c.root], { timeoutMs: 10 * 60_000 }).catch(() => null)
+  if (!r) return fail("It took longer than ten minutes, so I stopped. Press Set it up to carry on from where it got to.")
+  if (r.exitCode !== 0) {
+    const why = (r.stderr || r.stdout).trim().split('\n').filter(Boolean).pop() ?? ''
+    return fail(why.slice(0, 200) || 'The setup stopped without saying why.')
+  }
+  await loadConfig($, c)
+  const left = await flush($, c)
+  await update($, work, (x): Work => ({ ...x, storage: c.status, waiting: left, storageCard: 'cloud-done', setupError: undefined, serverUrl: c.server || undefined }))
+  if (c.role === 'manager') void refreshSprint($, c)
+}
+
 async function chooseLocal($: EngineInterface, c: Ctx) {
   const config: ProjectConfig = { version: 1, storage: 'local' }
   await $.fs.write(`${c.root}/${CONFIG}`, JSON.stringify(config, null, 2) + '\n')
@@ -870,17 +888,37 @@ export const register: Register = (on, options) => {
       ? <Input key="team-key" label="Team key" placeholder="Paste the team key here" submitLabel="Connect" onSubmit={v => saveKey($, c, v)} />
       : <Text dimColor>Add it in /config, under Pigment (Team key).</Text>
     let storageCard = null
-    if (w0.isMeasured && w0.storageCard !== 'hidden' && w0.storage === 'unchosen') {
-      storageCard = w0.storageCard === 'cloud-help' ? (
-        <Box flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
-          <Text bold>Keeping the numbers in your cloud</Text>
-          <Text dimColor>1. Set up the team server once: Pigment's README, "Set up the team server". Cloudflare's free plan is enough; it takes about five minutes.</Text>
-          <Text dimColor>2. Add .pigment/config.json to this project with "storage": "cloud" and the server's address, and commit it. Everyone who opens the project then knows where the numbers go.</Text>
-          <Text dimColor>3. Add the team key in /config, under Pigment.</Text>
-          <Text dimColor>Until then I keep counting here. Nothing is lost.</Text>
-          <Box gap={1}><Button key="storage-back" label="Back" onPress={() => setCard('ask')} /></Box>
-        </Box>
-      ) : (
+    const cloudCard = (lines: (JSX.Element | null)[]) => (
+      <Box flexDirection="column" borderStyle="round" paddingX={1} gap={1}>{lines}</Box>
+    )
+    if (w0.isMeasured && w0.storageCard === 'cloud-done') {
+      storageCard = cloudCard([
+        <Text bold>Your team server is ready</Text>,
+        <Text dimColor>Commit .pigment/ and .claude/settings.json: everyone who opens this project is then offered Pigment, already pointed at it.</Text>,
+        <Text dimColor>The team key is saved on this computer, in ~/.pigment/keys/, and nobody else has it. Give it to each developer privately, in a password manager or a direct message.</Text>,
+        <Box gap={1}><Button key="storage-done" label="Got it" onPress={() => update($, work, (x): Work => ({ ...x, storageCard: 'hidden' }))} /></Box>,
+      ])
+    } else if (w0.isMeasured && w0.storageCard !== 'hidden' && w0.storage === 'unchosen') {
+      storageCard = w0.storageCard === 'cloud-busy' ? cloudCard([
+        <Text bold>Setting up your team server…</Text>,
+        <Text dimColor>If a browser window opened, log in to Cloudflare there, or create a free account. I'll carry on by myself; it takes a minute or two.</Text>,
+      ]) : w0.storageCard === 'cloud-failed' ? cloudCard([
+        <Text bold>I couldn't finish setting up the server</Text>,
+        w0.setupError ? <Text dimColor>{w0.setupError}</Text> : null,
+        <Text dimColor>Nothing is lost: I keep counting here. Trying again carries on from where it stopped.</Text>,
+        <Box gap={1}>
+          <Button key="storage-setup" variant="primary" label="Set it up" onPress={() => setupCloud($, c)} />
+          <Button key="storage-back" label="Back" onPress={() => setCard('ask')} />
+        </Box>,
+      ]) : w0.storageCard === 'cloud-help' ? cloudCard([
+        <Text bold>Keep the numbers in your cloud?</Text>,
+        <Text dimColor>I'll set up a free team server on your Cloudflare account. A browser window opens: log in, or create a free account. That's all you do.</Text>,
+        <Text dimColor>Until then I keep counting here. Nothing is lost.</Text>,
+        <Box gap={1}>
+          <Button key="storage-setup" variant="primary" label="Set it up" onPress={() => setupCloud($, c)} />
+          <Button key="storage-back" label="Back" onPress={() => setCard('ask')} />
+        </Box>,
+      ]) : (
         <Box flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
           <Text bold>Where should I keep the numbers?</Text>
           <Text dimColor>In your cloud, they're safe if this computer goes, and a team sees the sprint together. On this computer, they stay in a file in this project and nothing leaves your machine.</Text>
