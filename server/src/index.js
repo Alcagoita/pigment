@@ -64,11 +64,12 @@ export async function handle(request, env, now = Date.now()) {
     const isBeat = url.pathname === '/v1/heartbeat'
     const sessionUsd = isBeat ? usd : null
     const endedAt = isBeat && b.ended === true ? at : null
-    // A closing session keeps its last activity time; anything else is activity.
+    // A closing session keeps its last activity time; anything else is activity, and reopens it
+    // (a session restarted to load an update carries on under the same id).
     await env.DB.prepare(
       `INSERT INTO sessions (session, person, ticket, usd, last_at, ended_at, model) VALUES (?1,?2,?3,COALESCE(?4,0),?5,?6,COALESCE(?7,''))
        ON CONFLICT(session) DO UPDATE SET person=?2, ticket=?3, usd=COALESCE(?4, usd),
-         last_at=CASE WHEN ?6 IS NULL THEN ?5 ELSE last_at END, ended_at=COALESCE(?6, ended_at), model=COALESCE(?7, model)`
+         last_at=CASE WHEN ?6 IS NULL THEN ?5 ELSE last_at END, ended_at=?6, model=COALESCE(?7, model)`
     ).bind(session, person, ticket, sessionUsd, at, endedAt, model).run()
     return new Response(null, { status: 204 })
   }

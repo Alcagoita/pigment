@@ -636,15 +636,21 @@ export function silentNote(tasks: TaskCost[], now: number): { lead: string | nul
   return { lead: `I'm hearing from ${heard} of the ${total} tasks in development. ${silent.length === 1 ? 'One has' : `${silent.length} have`} gone quiet:`, rows: silent.map(t => silentText(t, now)), caption }
 }
 
-/** One entry per person working now (their most recent session), leaving out this session itself. */
-export function teamNow(live: LiveSession[], thisSession: string): LiveSession[] {
-  const byPerson = new Map<string, LiveSession>()
-  for (const s of live) {
-    if (s.session === thisSession) continue
-    const seen = byPerson.get(s.person)
-    if (!seen || s.lastAt > seen.lastAt) byPerson.set(s.person, s)
-  }
-  return [...byPerson.values()].sort((a, b) => a.person.localeCompare(b.person))
+/** A person working now: every task they have a session open on, latest first, and their latest model. */
+export type TeamMember = { person: string; tickets: string[]; model?: string; lastAt: number }
+
+/** Everyone working on the project now, one entry per person, the manager included: the view is the project's, not a session's. */
+export function teamNow(live: LiveSession[]): TeamMember[] {
+  const byPerson = new Map<string, LiveSession[]>()
+  for (const s of live) byPerson.set(s.person, [...(byPerson.get(s.person) ?? []), s])
+  return [...byPerson.entries()].map(([person, sessions]) => {
+    const latest = [...sessions].sort((a, b) => b.lastAt - a.lastAt)
+    const named = [...new Set(latest.map(s => s.ticket))]
+    // "No ticket" only says something when it is all they are on.
+    const tickets = named.some(t => t !== NO_TICKET) ? named.filter(t => t !== NO_TICKET) : named
+    const model = latest.find(s => s.model)?.model
+    return { person, tickets, lastAt: latest[0]!.lastAt, ...(model ? { model } : {}) }
+  }).sort((a, b) => a.person.localeCompare(b.person))
 }
 
 /** The key file's name for a server: `pigment-brush` from https://pigment-brush.<account>.workers.dev. */
