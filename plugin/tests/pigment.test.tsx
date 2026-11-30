@@ -503,6 +503,28 @@ test('a session keeps its own task in a shared checkout, and takes the one it mo
   expect(store.get('branchOwner:/work/app')).toMatchObject({ ticket: 'KAN-510', session: 'sess-1' })
 })
 
+test('the turn that cuts a task\'s branch shows the task at once and is counted on it', async ($, on) => {
+  const branch = { name: 'develop' }
+  const cost = { usd: 1, percent: 20 }
+  engine(on, branch, cost)
+  let moveTo: string | undefined
+  on('tool.run', () => { if (moveTo) branch.name = moveTo; return { result: '' } as never })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'Start KAN-511' } as never)
+  // In the middle of the turn, Claude cuts the task's branch.
+  moveTo = 'KAN-511-real-estate-agency'
+  await $.tool.call({ tool: 'Bash', command: 'cd /work/app && git checkout -b KAN-511-real-estate-agency origin/develop' } as never)
+  let ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^This task · KAN-511$/ })).toBeTruthy() // before the next prompt
+  await ui.unmount()
+  cost.usd = 3
+  await $.turn.complete(finish)
+  ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^This task · KAN-511$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^\$2\.00$/ })).toBeTruthy() // the turn's $2, on KAN-511
+  await ui.unmount()
+})
+
 test('a session starting on a branch another open session moved there takes no task, until it claims it', async ($, on) => {
   const branch = { name: 'KAN-510-pet-sitting' }
   const store = engine(on, branch, { usd: 0.5, percent: 30 })

@@ -473,6 +473,18 @@ async function takeBranch($: EngineInterface, c: Ctx, root: string, ticket: stri
   if (ticket !== NO_TICKET) await $.store.set(ownerKey(root), { ticket, session: c.sessionId, at: await $.clock.now() } satisfies BranchOwner)
 }
 
+/**
+ * The session moved the branch in the middle of a turn: the view follows at once, and since the turn's prompt
+ * hasn't been counted yet, the turn that started the task is counted on it.
+ */
+async function showMovedTask($: EngineInterface, c: Ctx) {
+  const l = await loadLedger($, c)
+  await update($, work, (x): Work => ({
+    ...x, ticket: c.ticket, heldTicket: undefined, taskUsd: l.tasks[c.ticket]?.usd ?? 0, taskModels: l.tasks[c.ticket]?.models,
+    logOffer: x.logOffer?.ticket === c.ticket ? x.logOffer : undefined,
+  }))
+}
+
 /** The task this session takes from its folder: at its start, when Pigment reloads, or in a new folder (a worktree). */
 async function settleTicket($: EngineInterface, c: Ctx, root = c.root): Promise<string> {
   const branch = await branchTicket($, c, root)
@@ -725,8 +737,11 @@ export const register: Register = (on, options) => {
     const before = await branchName($, root)
     const result = await next(e)
     const after = await branchName($, root)
-    if (after !== before) await takeBranch($, c, root, ticketFrom(after))
-    else if (c.heldTicket && claimsBranch(command, after)) await takeBranch($, c, root, ticketFrom(after))
+    const moved = after !== before || (!!c.heldTicket && claimsBranch(command, after))
+    if (moved) {
+      await takeBranch($, c, root, ticketFrom(after))
+      if ((await read($, work)).isMeasured) await showMovedTask($, c)
+    }
     return result
   })
 
