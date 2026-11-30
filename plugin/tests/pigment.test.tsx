@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, summaryMarkdown, modelName, modelsText, paneTitle, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
 import type { PromptCost } from '../types'
@@ -533,6 +533,55 @@ test('a task in Testing: offer to log the worked time, then log it in Jira', {
   expect(body.timeSpentSeconds).toBe(18_600)
   expect(store.get('logged:/work/app:KAN-55')).toBe(5 * 3_600_000 + 10 * 60_000)
   expect(await ui.find({ type: 'Text', text: /is in Testing/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('Not now is remembered; the offer is only for the task this session is on', {
+  options: { jiraSite: 'team.atlassian.net', jiraEmail: 'ana@example.com', jiraToken: 't' },
+}, async ($, on) => {
+  const M = 60_000
+  expect(logOfferMs(27 * M, 0, undefined)).toBe(27 * M)
+  expect(logOfferMs(27 * M, 25 * M, undefined)).toBeUndefined() // under 5m left to log
+  expect(logOfferMs(27 * M, 0, 27 * M)).toBeUndefined()         // declined at this much
+  expect(logOfferMs(31 * M, 0, 27 * M)).toBeUndefined()
+  expect(logOfferMs(32 * M, 0, 27 * M)).toBe(32 * M)              // 5m more since: ask again
+
+  const branch = { name: 'KAN-55-invite' }
+  const store = engine(on, branch, { usd: 0, percent: 10 }, new Map(), [], {
+    now: Date.UTC(2026, 10, 20, 18),
+    fetch: url => (url.includes('/issue/KAN-55?fields=status') ? { fields: { status: { name: 'Done', statusCategory: { key: 'done' } } } } : { fields: { status: { name: 'In Development', statusCategory: { key: 'indeterminate' } } } }),
+  })
+  store.set('migrated:/work/app', true)
+  store.set('ledger:/work/app', { tasks: { 'KAN-55': { ticket: 'KAN-55', usd: 4, prompts: 10, lastAt: 0, activeMs: 27 * M } }, sessions: {} })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  let ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^KAN-55 is in Done$/ })).toBeTruthy()
+  await ui.press({ key: 'log-later' })
+  expect(store.get('logDeclined:/work/app:KAN-55')).toBe(27 * M)
+  await ui.unmount()
+  // Pigment reloads: the same session starts again, and the offer stays away.
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /is in Done/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a reload on another task drops the offer for the old one', {
+  options: { jiraSite: 'team.atlassian.net', jiraEmail: 'ana@example.com', jiraToken: 't' },
+}, async ($, on) => {
+  const branch = { name: 'KAN-55-invite' }
+  const store = engine(on, branch, { usd: 0, percent: 10 }, new Map(), [], {
+    now: Date.UTC(2026, 10, 20, 18),
+    fetch: url => (url.includes('/issue/KAN-55?fields=status') ? { fields: { status: { name: 'Done', statusCategory: { key: 'done' } } } } : { fields: { status: { name: 'In Development', statusCategory: { key: 'indeterminate' } } } }),
+  })
+  store.set('migrated:/work/app', true)
+  store.set('ledger:/work/app', { tasks: { 'KAN-55': { ticket: 'KAN-55', usd: 4, prompts: 10, lastAt: 0, activeMs: 27 * 60_000 } }, sessions: {} })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  branch.name = 'develop' // the session is on no ticket after the reload
+  store.delete('branchOwner:/work/app')
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /KAN-55 is in Done/ })).toBeFalsy()
   await ui.unmount()
 })
 

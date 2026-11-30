@@ -505,6 +505,17 @@ export function timeSpentText(seconds: number): string {
 /** Worked time is logged from this many minutes; less isn't worth a worklog. */
 export const MIN_LOG_MS = 5 * 60_000
 
+/**
+ * How much to offer to log, or nothing. Time already logged is left out; after "Not now", the offer
+ * comes back only once at least MIN_LOG_MS more was worked on the task than when it was declined.
+ */
+export function logOfferMs(worked: number, logged: number, declinedAt: number | undefined): number | undefined {
+  const ms = worked - logged
+  if (ms < MIN_LOG_MS) return undefined
+  if (declinedAt !== undefined && worked - declinedAt < MIN_LOG_MS) return undefined
+  return ms
+}
+
 /** The status a task's time is logged at (`Testing` by default), matched without case; Done counts too. */
 export function isLogStatus(name: string, category: string | undefined, logOn: string): boolean {
   return name.trim().toLowerCase() === logOn.trim().toLowerCase() || category === 'done'
