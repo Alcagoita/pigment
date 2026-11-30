@@ -57,6 +57,8 @@ export type Work = {
   storageCard: 'ask' | 'cloud-help' | 'cloud-busy' | 'cloud-done' | 'cloud-failed' | 'hidden'
   /** The team files not yet in the repository as they are here (manager view). */
   teamMissing?: string[]
+  /** The team files card was closed for this list of files. */
+  teamCardClosed?: boolean
   /** Why the one-button server setup stopped, in a line. */
   setupError?: string
 }

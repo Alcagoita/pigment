@@ -599,7 +599,33 @@ test('under the manager, a card until the team files are in the repository, with
   expect(await ui.find({ type: 'Text', text: /\.claude\/settings\.json aren't in the repository|\.claude\/settings\.json/ })).toBeTruthy()
   await ui.press({ key: 'team-copy' })
   expect(copied).toMatch(/^Please commit `\.pigment\/config\.json`, `\.claude\/settings\.json`/)
+  // Copying closes it, and it stays closed when the view opens again with the same files missing.
+  expect(await ui.find({ type: 'Text', text: /can't use Pigment yet/ })).toBeFalsy()
+  await ui.unmount()
+  await $.command.run({ command: 'pigment', args: '' } as never)
+  const again = await $.ui.mount({ ...pane('Pigment · app · The sprint'), surface: 'desktop' })
+  expect(await again.find({ type: 'Text', text: /can't use Pigment yet/ })).toBeFalsy()
+  await again.unmount()
+})
+
+test('Not now closes the team files card too', { options: { role: 'manager' } }, async ($, on) => {
+  const files = new Map([['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'local' })]])
+  const git: Record<string, { exitCode?: number; stdout: string }> = { 'rev-parse': { stdout: 'true\n' }, 'rev-list': { stdout: '' }, status: { stdout: '' } }
+  engine(on, 'develop', { usd: 0, percent: 10 }, files, [], { git })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'pigment', args: '' } as never)
+  const ui = await $.ui.mount({ ...pane('Pigment · app · The sprint'), surface: 'desktop' })
   await ui.press({ key: 'team-later' })
+  expect(await ui.find({ type: 'Text', text: /can't use Pigment yet/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a git that fails is no answer: no card', { options: { role: 'manager' } }, async ($, on) => {
+  const files = new Map([['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'local' })]])
+  engine(on, 'develop', { usd: 0, percent: 10 }, files, [], { git: { 'rev-parse': { stdout: 'true\n' }, 'rev-list': { exitCode: 128, stdout: '' }, status: { stdout: '' } } })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'pigment', args: '' } as never)
+  const ui = await $.ui.mount({ ...pane('Pigment · app · The sprint'), surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /can't use Pigment yet/ })).toBeFalsy()
   await ui.unmount()
 })
