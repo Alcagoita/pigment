@@ -2,18 +2,30 @@
 // person's display name, cost and token counts. Never prompts, answers or code.
 //
 // Every request needs `Authorization: Bearer <TEAM_KEY>` (a Worker secret).
-//   POST /v1/prompt     {session, person, ticket, usd, input, output, cacheRead, cacheWrite, activeMs}
-//   POST /v1/heartbeat  {session, person, ticket, usd, ended?}   ended: the session closed
-//   GET  /v1/tasks      -> [{ticket, usd, prompts, firstAt, lastAt, activeMs}]   (all tasks; the mod picks the sprint's)
-//   GET  /v1/live       -> [{session, person, ticket, usd, lastAt}] open sessions seen in the last 12 hours
-//   GET  /v1/people     -> [{person, ticket, usd, prompts, input, output, cacheRead, cacheWrite, activeMs}]
-//                          per person and task, read only when a sprint summary is written
+//   POST /v1/prompt     {session, person, ticket, usd, input, output, cacheRead, cacheWrite, activeMs, model}
+//   POST /v1/heartbeat  {session, person, ticket, usd, model?, ended?}   ended: the session closed
+//   GET  /v1/tasks      -> [{ticket, usd, prompts, firstAt, lastAt, activeMs, models: {model: usd}}]   (all tasks; the mod picks the sprint's)
+//   GET  /v1/live       -> [{session, person, ticket, usd, lastAt, model}] open sessions seen in the last 12 hours
+//   GET  /v1/people     -> [{person, ticket, model, usd, prompts, input, output, cacheRead, cacheWrite, activeMs}]
+//                          per person, task and model, read only when a sprint summary is written
 
 const OPEN_MS = 12 * 3_600_000
 const MAX_ACTIVE_MS = 24 * 3_600_000
 const MAX = { text: 80, usd: 10_000, tokens: 50_000_000 }
 
 const json = (body, status = 200) => Response.json(body, { status })
+
+// A database made before a column existed gets it on the first request; "duplicate column" means it's there.
+const COLUMNS = [
+  "ALTER TABLE prompts ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+]
+let isReady = false
+async function ensureColumns(db) {
+  if (isReady) return
+  for (const sql of COLUMNS) { try { await db.prepare(sql).run() } catch { /* already there */ } }
+  isReady = true
+}
 
 function sameKey(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length || b.length === 0) return false
@@ -29,6 +41,7 @@ export async function handle(request, env, now = Date.now()) {
   const url = new URL(request.url)
   const auth = request.headers.get('authorization') ?? ''
   if (!sameKey(auth.replace(/^Bearer /, ''), env.TEAM_KEY)) return json({ error: 'unauthorized' }, 401)
+  await ensureColumns(env.DB)
 
   if (request.method === 'POST' && (url.pathname === '/v1/prompt' || url.pathname === '/v1/heartbeat')) {
     let b
@@ -38,13 +51,14 @@ export async function handle(request, env, now = Date.now()) {
     const person = str(b.person) || 'someone'
     const ticket = str(b.ticket) || 'No ticket'
     const usd = num(b.usd, MAX.usd)
+    const model = str(b.model) || null
     const at = now // the server's clock, so a wrong client clock can't reorder the sprint
 
     if (url.pathname === '/v1/prompt') {
       await env.DB.prepare(
-        'INSERT INTO prompts (at, session, person, ticket, usd, input, output, cache_read, cache_write, active_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)'
+        'INSERT INTO prompts (at, session, person, ticket, usd, input, output, cache_read, cache_write, active_ms, model) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)'
       ).bind(at, session, person, ticket, usd, num(b.input, MAX.tokens), num(b.output, MAX.tokens),
-        num(b.cacheRead, MAX.tokens), num(b.cacheWrite, MAX.tokens), num(b.activeMs, MAX_ACTIVE_MS)).run()
+        num(b.cacheRead, MAX.tokens), num(b.cacheWrite, MAX.tokens), num(b.activeMs, MAX_ACTIVE_MS), model ?? '').run()
     }
     // The session row: its running cost (heartbeat) or its total after a prompt.
     const isBeat = url.pathname === '/v1/heartbeat'
@@ -52,10 +66,10 @@ export async function handle(request, env, now = Date.now()) {
     const endedAt = isBeat && b.ended === true ? at : null
     // A closing session keeps its last activity time; anything else is activity.
     await env.DB.prepare(
-      `INSERT INTO sessions (session, person, ticket, usd, last_at, ended_at) VALUES (?1,?2,?3,COALESCE(?4,0),?5,?6)
+      `INSERT INTO sessions (session, person, ticket, usd, last_at, ended_at, model) VALUES (?1,?2,?3,COALESCE(?4,0),?5,?6,COALESCE(?7,''))
        ON CONFLICT(session) DO UPDATE SET person=?2, ticket=?3, usd=COALESCE(?4, usd),
-         last_at=CASE WHEN ?6 IS NULL THEN ?5 ELSE last_at END, ended_at=COALESCE(?6, ended_at)`
-    ).bind(session, person, ticket, sessionUsd, at, endedAt).run()
+         last_at=CASE WHEN ?6 IS NULL THEN ?5 ELSE last_at END, ended_at=COALESCE(?6, ended_at), model=COALESCE(?7, model)`
+    ).bind(session, person, ticket, sessionUsd, at, endedAt, model).run()
     return new Response(null, { status: 204 })
   }
 
@@ -63,21 +77,26 @@ export async function handle(request, env, now = Date.now()) {
     const { results } = await env.DB.prepare(
       'SELECT ticket, SUM(usd) AS usd, COUNT(*) AS prompts, MIN(at) AS firstAt, MAX(at) AS lastAt, SUM(active_ms) AS activeMs FROM prompts GROUP BY ticket'
     ).all()
-    return json(results)
+    const byModel = await env.DB.prepare(
+      "SELECT ticket, model, SUM(usd) AS usd FROM prompts WHERE model <> '' GROUP BY ticket, model"
+    ).all()
+    const models = new Map()
+    for (const r of byModel.results) models.set(r.ticket, { ...models.get(r.ticket), [r.model]: r.usd })
+    return json(results.map(t => ({ ...t, models: models.get(t.ticket) ?? {} })))
   }
 
   if (request.method === 'GET' && url.pathname === '/v1/people') {
     const { results } = await env.DB.prepare(
-      `SELECT person, ticket, SUM(usd) AS usd, COUNT(*) AS prompts, SUM(input) AS input, SUM(output) AS output,
+      `SELECT person, ticket, model, SUM(usd) AS usd, COUNT(*) AS prompts, SUM(input) AS input, SUM(output) AS output,
          SUM(cache_read) AS cacheRead, SUM(cache_write) AS cacheWrite, SUM(active_ms) AS activeMs
-       FROM prompts GROUP BY person, ticket`
+       FROM prompts GROUP BY person, ticket, model`
     ).all()
     return json(results)
   }
 
   if (request.method === 'GET' && url.pathname === '/v1/live') {
     const { results } = await env.DB.prepare(
-      'SELECT session, person, ticket, usd, last_at AS lastAt FROM sessions WHERE ended_at IS NULL AND last_at > ?1 ORDER BY last_at DESC'
+      'SELECT session, person, ticket, usd, last_at AS lastAt, model FROM sessions WHERE ended_at IS NULL AND last_at > ?1 ORDER BY last_at DESC'
     ).bind(now - OPEN_MS).all()
     return json(results)
   }

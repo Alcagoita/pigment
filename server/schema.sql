@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS prompts (
   output INTEGER NOT NULL DEFAULT 0,
   cache_read INTEGER NOT NULL DEFAULT 0,
   cache_write INTEGER NOT NULL DEFAULT 0,
-  active_ms INTEGER NOT NULL DEFAULT 0
+  active_ms INTEGER NOT NULL DEFAULT 0,
+  model TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS prompts_ticket ON prompts (ticket);
 
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   ticket TEXT NOT NULL,
   usd REAL NOT NULL DEFAULT 0,
   last_at INTEGER NOT NULL,
-  ended_at INTEGER
+  ended_at INTEGER,
+  model TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS sessions_last_at ON sessions (last_at);

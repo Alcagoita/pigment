@@ -30,9 +30,9 @@ const T0 = 1_000_000_000_000
 assert.equal((await handle(req('GET', '/v1/tasks', null, 'wrong'), env, T0)).status, 401)
 assert.equal((await handle(req('GET', '/v1/tasks', null, ''), env, T0)).status, 401)
 
-const p = (session, person, ticket, usd) => ({ session, person, ticket, usd, input: 10, output: 5, cacheRead: 100, cacheWrite: 0, activeMs: 600_000, label: 'never stored' })
+const p = (session, person, ticket, usd, model = 'claude-opus-5-5') => ({ session, person, ticket, usd, input: 10, output: 5, cacheRead: 100, cacheWrite: 0, activeMs: 600_000, model, label: 'never stored' })
 assert.equal((await handle(req('POST', '/v1/prompt', p('s1', 'Ana', 'KAN-55', 4)), env, T0)).status, 204)
-await handle(req('POST', '/v1/prompt', p('s1', 'Ana', 'KAN-55', 6)), env, T0 + 1)
+await handle(req('POST', '/v1/prompt', p('s1', 'Ana', 'KAN-55', 6, 'claude-sonnet-5-5')), env, T0 + 1)
 await handle(req('POST', '/v1/prompt', p('s2', 'Rui', 'KAN-88', 33)), env, T0 + 2)
 await handle(req('POST', '/v1/heartbeat', { session: 's2', person: 'Rui', ticket: 'KAN-88', usd: 35.5 }), env, T0 + 3)
 await handle(req('POST', '/v1/prompt', p('s3', 'Ana', 'KAN-55', -5)), env, T0 + 4) // a negative cost counts as 0
@@ -55,9 +55,13 @@ assert.equal(open.find(s => s.session === 's2').lastAt, T0 + 3)
 const later = await (await handle(req('GET', '/v1/live'), env, T0 + 13 * 3_600_000)).json()
 assert.equal(later.length, 0, 'sessions silent for 12 hours are left alone')
 
+const k55 = tasks.find(t => t.ticket === 'KAN-55')
+assert.deepEqual(k55.models, { 'claude-opus-5-5': 4, 'claude-sonnet-5-5': 6 }, 'a negative cost counts as 0 and still names its model')
+assert.equal(live.find(s => s.session === 's1').model, 'claude-sonnet-5-5', 'a session shows its latest model')
+
 const people = await (await handle(req('GET', '/v1/people'), env, T0 + 5)).json()
-const ana = people.find(r => r.person === 'Ana' && r.ticket === 'KAN-55')
-assert.deepEqual([ana.usd, ana.prompts, ana.input, ana.output, ana.cacheRead, ana.cacheWrite, ana.activeMs], [10, 3, 30, 15, 300, 0, 1_800_000])
+const ana = people.filter(r => r.person === 'Ana' && r.ticket === 'KAN-55')
+assert.deepEqual(ana.map(r => [r.model, r.usd, r.prompts]).sort(), [['claude-opus-5-5', 4, 2], ['claude-sonnet-5-5', 6, 1]])
 assert.equal(people.find(r => r.person === 'Rui').usd, 33)
 
 const cols = db.prepare("SELECT name FROM pragma_table_info('prompts')").all().map(r => r.name)

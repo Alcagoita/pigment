@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
   activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, movesBranch, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, MIN_LOG_MS, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, paneTitle, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
+  isLogStatus, jiraStarted, MIN_LOG_MS, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, modelName, modelsText, paneTitle, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import { figureCells, figureSvg } from './figures'
 import type { JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
@@ -515,7 +515,8 @@ async function beat($: EngineInterface, c: Ctx, w: Work) {
   if (now - c.lastBeat < HEARTBEAT_MS) return
   c.lastBeat = now
   const l = await loadLedger($, c)
-  const s: LiveSession = { session: c.sessionId, person: c.person, ticket: w.ticket, usd: w.sessionUsd, lastAt: now }
+  const model = w.prompts[w.prompts.length - 1]?.model
+  const s: LiveSession = { session: c.sessionId, person: c.person, ticket: w.ticket, usd: w.sessionUsd, lastAt: now, ...(model ? { model } : {}) }
   await $.store.set(ledgerKey(c), prune({ ...l, sessions: { ...l.sessions, [c.sessionId]: s } }, now))
   void send($, c, '/v1/heartbeat', s)
 }
@@ -577,7 +578,7 @@ export const register: Register = (on, options) => {
       sessionId: c.sessionId,
       sessionUsd: prev.sessionId === c.sessionId ? prev.sessionUsd : startUsage?.cost?.usd ?? 0,
       contextPercent: prev.sessionId === c.sessionId ? prev.contextPercent : startUsage?.context.percent,
-      isMeasured, folder: c.folder, role, ticket, taskUsd: l.tasks[ticket]?.usd ?? 0,
+      isMeasured, folder: c.folder, role, ticket, taskUsd: l.tasks[ticket]?.usd ?? 0, taskModels: l.tasks[ticket]?.models,
       storage: c.status, serverUrl: c.server || undefined, waiting,
       storageCard: (c.status === 'unchosen' || c.status === 'cloud-needs-key') && !hidden ? 'ask' : 'hidden',
     }))
@@ -616,7 +617,7 @@ export const register: Register = (on, options) => {
       const at = await $.clock.now()
       const l = ticket === w.ticket ? null : await loadLedger($, c)
       await update($, work, x => ({
-        ...x, ticket, taskUsd: l ? l.tasks[ticket]?.usd ?? 0 : x.taskUsd,
+        ...x, ticket, taskUsd: l ? l.tasks[ticket]?.usd ?? 0 : x.taskUsd, taskModels: l ? l.tasks[ticket]?.models : x.taskModels,
         pendingUsd: now.cost?.usd ?? x.sessionUsd, pendingLabel: label, pendingAt: at,
       }))
     }
@@ -644,6 +645,7 @@ export const register: Register = (on, options) => {
       cacheRead: u?.cache_read_input_tokens ?? 0,
       cacheWrite: u?.cache_creation_input_tokens ?? 0,
       contextPercent: now.context.percent,
+      ...(u?.model ? { model: u.model } : {}),
     }
     const l = addPrompt(await loadLedger($, c), row, c.sessionId, c.person, total)
     await $.store.set(ledgerKey(c), prune(l, row.at))
@@ -653,7 +655,7 @@ export const register: Register = (on, options) => {
     const before = signalsFor(w)
     await update($, work, x => {
       const updated: Work = {
-        ...x, sessionUsd: total, taskUsd: l.tasks[row.ticket]?.usd ?? x.taskUsd,
+        ...x, sessionUsd: total, taskUsd: l.tasks[row.ticket]?.usd ?? x.taskUsd, taskModels: l.tasks[row.ticket]?.models,
         hasUnknownPrice: now.cost?.hasUnknownPrice === true, contextPercent: now.context.percent,
         prompts: [...x.prompts, row].slice(-200), pendingUsd: undefined, pendingLabel: undefined,
         pendingAt: undefined, lastEndAt: endAt,
@@ -928,6 +930,7 @@ export const register: Register = (on, options) => {
                   <Box flexDirection="column">
                     <Text weight="semibold">{d.person === 'me' ? 'You' : d.person}</Text>
                     <Text dimColor mono size="caption">{d.ticket}</Text>
+                    {d.model ? <Text dimColor size="caption">{modelName(d.model)}</Text> : null}
                   </Box>
                 </Box>
               ))}
@@ -988,13 +991,13 @@ export const register: Register = (on, options) => {
             s.tasks.length > 0 ? section([
               heading('By task'),
               fold('tasks', s.tasks.map(t => {
-                return item(t.ticket, usd(t.usd), { isMono: true })
+                return item(t.ticket, usd(t.usd), { isMono: true, note: modelsText(t.models) || undefined })
               })),
             ]) : null,
             s.live.length > 0 ? section([
               heading(`${s.live.length} ${s.live.length === 1 ? 'session' : 'sessions'} working now`),
               fold('live', s.live.map(l => item(l.ticket, usd(l.usd), {
-                note: `${l.person === 'me' ? 'You' : l.person} · ${ago(now - l.lastAt)}`, isMono: true,
+                note: [l.person === 'me' ? 'You' : l.person, l.model ? modelName(l.model) : '', ago(now - l.lastAt)].filter(Boolean).join(' · '), isMono: true,
               }))),
             ]) : null,
           ])}
@@ -1042,8 +1045,8 @@ export const register: Register = (on, options) => {
           </Box>,
         ], AMBER_SOFT)}
         {stack([
-          figure('This prompt', last ? usd(last.usd) : '—', last ? `${tokens(last.output)} written · ${tokens(last.cacheRead)} read from memory` : null),
-          figure(`This task · ${w.ticket}`, usd(w.taskUsd), w.ticket === NO_TICKET ? "This branch isn't named after a ticket, so I'm keeping it apart." : null),
+          figure('This prompt', last ? usd(last.usd) : '—', last ? [last.model ? modelName(last.model) : '', `${tokens(last.output)} written · ${tokens(last.cacheRead)} read from memory`].filter(Boolean).join(' · ') : null),
+          figure(`This task · ${w.ticket}`, usd(w.taskUsd), w.ticket === NO_TICKET ? "This branch isn't named after a ticket, so I'm keeping it apart." : modelsText(w.taskModels) || null),
           sessionSection(sessionNote),
         ])}
         {w.storage === 'cloud' && w.waiting > 0 && <Text dimColor size="caption">{w.waiting} waiting to reach the team server. I'll keep trying.</Text>}
