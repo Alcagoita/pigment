@@ -87,16 +87,17 @@ Install, open your project, and answer the question. That's all. Choose the clou
 Whoever sets up the project does this once.
 
 1. Install Pigment and set **View** to `manager` in `/config`.
-2. Set up the team server on Cloudflare (the free plan is enough). From a clone of this repository:
+2. Open the project. When Pigment asks where to keep the numbers, choose **In my cloud**, then **Set it up**. A browser window opens: log in to Cloudflare, or create a free account (the free plan is enough). That's all you do. Pigment creates the database, the team key and the server, and writes `.pigment/config.json` and the project's `.claude/settings.json` (Pigment's marketplace, enabled for the project). The key is saved to a private file on your computer (`~/.pigment/keys/…`) and never shown. It needs Node.js on the computer.
+
+   The same setup runs from a terminal too, from a clone of this repository:
    ```bash
-   server/setup.sh --project /path/to/your/project
+   plugin/server/setup.sh --project /path/to/your/project
    ```
-   You log in to Cloudflare in the browser; the script creates the database, the team key and the server, and writes `.pigment/config.json` and the project's `.claude/settings.json` (Pigment's marketplace, enabled for the project). The key is saved to a private file on your computer (`~/.pigment/keys/…`) and never printed.
 3. Commit `.pigment/` and `.claude/settings.json`. From then on, **everyone who opens the project in Claude Code is offered Pigment** — no install line to share.
 4. Nothing to do for the key on this computer: Pigment finds the one the setup saved and connects by itself. For the sprint list, nothing either if Claude Code has the Atlassian connector signed in; otherwise add the Jira site, project key, email and API token in `/config` under Pigment.
 5. Share the team key with each developer privately: a password manager or a direct message, never the repository or a public channel.
 
-**Updating the team server.** When a Pigment release adds something to the server (0.15.0 added the cost per person), run the same line again from an up-to-date clone: `server/setup.sh --project /path/to/your/project`. It finds the database and the saved team key, keeps both, and deploys the new server. Until then, the summary says it couldn't get the cost per person.
+**Updating the team server.** When a Pigment release adds something to the server (0.15.0 added the cost per person), run the setup line again from an up-to-date clone: `plugin/server/setup.sh --project /path/to/your/project`. It finds the database and the saved team key, keeps both, and deploys the new server. Until then, the summary says it couldn't get the cost per person.
 
 ## Developer setup (joining a team)
 
@@ -125,10 +126,10 @@ Pigment leads with tasks and the sprint, not with people. It's there to see how 
 
 ## Develop
 
-- `node server/test.mjs` — the server, against an in-memory database
+- `node plugin/server/test.mjs` — the server, against an in-memory database
 - `claude plugin test plugin` — the mod: both views, the storage choice, developer setup, sending to the server
 - `claude plugin validate plugin`
-- `server/setup.sh --project <folder> --dry-run` — what the server setup would do
+- `plugin/server/setup.sh --project <folder> --dry-run` — what the server setup would do
 
 ## Author
 

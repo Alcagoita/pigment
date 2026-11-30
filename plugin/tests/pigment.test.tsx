@@ -42,7 +42,7 @@ test('task totals add up across sessions; the sprint lists its tickets', () => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type TestOn = Parameters<Extract<Parameters<typeof test>[1], (...args: any[]) => any>>[1]
 
-function engine(on: TestOn, branch: string | { name: string }, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
+function engine(on: TestOn, branch: string | { name: string }, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; setup?: (argv: string[]) => { exitCode: number; stderr?: string }; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
   const store = new Map<string, unknown>()
   on('env.get', (_, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? '/home/t' : undefined }))
   on('fs.exists', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.has(p) || [...files.keys()].some(k => k.startsWith(p + '/')) } })
@@ -80,6 +80,10 @@ function engine(on: TestOn, branch: string | { name: string }, cost: { usd: numb
   if (!opts.ownClock) on('clock.every', () => ({ value: undefined }))
   on('process.run', (_, e) => {
     const a = e as unknown as { argv: string[]; init?: { stdin?: string } }
+    if (a.argv[0] === 'bash' && opts.setup) {
+      const r = opts.setup(a.argv)
+      return { value: { exitCode: r.exitCode, stdout: '', stderr: r.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     if (a.argv[0] === 'sh') {
       opts.runs?.push({ argv: a.argv, stdin: a.init?.stdin })
       files.set('/home/t/.pigment/keys/' + a.argv[a.argv.length - 1] + '.txt', a.init?.stdin ?? '')
@@ -160,6 +164,49 @@ test('first run asks where to keep the numbers; "Just on this computer" writes t
   expect(Math.round(line.usd * 100)).toBe(30)
   expect('label' in line).toBe(false)
   expect(await ui.find({ type: 'Text', text: /Where should I keep the numbers/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('"In my cloud": one button runs the setup Pigment ships, and the project is connected', async ($, on) => {
+  const files = new Map<string, string>()
+  let ran: string[] = []
+  engine(on, 'KAN-55-invite', { usd: 0, percent: 10 }, files, [], {
+    setup: argv => {
+      ran = argv
+      // What the script leaves behind: the project's config and the key on this computer.
+      files.set('/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'cloud', serverUrl: 'https://pigment-app.team.workers.dev' }))
+      files.set('/home/t/.pigment/keys/pigment-app.txt', 'k3y-0123456789abcdef\n')
+      return { exitCode: 0 }
+    },
+  })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  await ui.press({ key: 'storage-cloud' })
+  expect(await ui.find({ type: 'Text', text: /^Keep the numbers in your cloud\?$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Pigment's README/ })).toBeFalsy()
+  await ui.press({ key: 'storage-setup' })
+  expect(ran[0]).toBe('bash')
+  expect(ran[1]).toMatch(/\/server\/setup\.sh$/)
+  expect(ran.slice(2)).toEqual(['--project', '/work/app'])
+  expect(await ui.find({ type: 'Text', text: /^Your team server is ready$/ })).toBeTruthy()
+  await ui.press({ key: 'storage-done' })
+  expect(await ui.find({ type: 'Text', text: /team server is ready/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a setup that stops says why, and Set it up tries again', async ($, on) => {
+  let tries = 0
+  engine(on, 'KAN-55-invite', { usd: 0, percent: 10 }, new Map(), [], {
+    setup: () => { tries++; return { exitCode: 1, stderr: 'Creating the database…\nCould not create or find the database pigment-app.\n' } },
+  })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  await ui.press({ key: 'storage-cloud' })
+  await ui.press({ key: 'storage-setup' })
+  expect(await ui.find({ type: 'Text', text: /^I couldn't finish setting up the server$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^Could not create or find the database pigment-app\.$/ })).toBeTruthy()
+  await ui.press({ key: 'storage-setup' })
+  expect(tries).toBe(2)
   await ui.unmount()
 })
 

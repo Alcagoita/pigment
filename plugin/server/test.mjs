@@ -1,4 +1,4 @@
-// Run: node server/test.mjs — the handler against an in-memory SQLite (node:sqlite) standing in for D1.
+// Run: node plugin/server/test.mjs — the handler against an in-memory SQLite (node:sqlite) standing in for D1.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
