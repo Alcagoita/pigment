@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
 import type { PromptCost } from '../types'
@@ -480,6 +480,24 @@ test('models by name, and by share of cost', () => {
   expect(modelsText({ 'claude-opus-5-5': 3 })).toBe('Opus 5.5')
   expect(modelsText({ 'claude-sonnet-5-5': 2, 'claude-opus-5-5': 8 })).toBe('Opus 5.5 80% · Sonnet 5.5 20%')
   expect(modelsText({ 'claude-opus-5-5': 1, 'claude-opus-5-5[1m]': 1 })).toBe('Opus 5.5')
+})
+
+test('/pigment manager and /pigment developer switch the view', async ($, on) => {
+  expect(viewFrom(' Manager ')).toBe('manager')
+  expect(viewFrom('dev')).toBe('developer')
+  expect(viewFrom('')).toBeUndefined()
+  const sets: unknown[] = []
+  engine(on, 'KAN-55-invite', { usd: 0, percent: 10 })
+  on('config.set', (_, e) => { sets.push(e); return { value: (e as unknown as { value: unknown }).value } as never })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  const r = await $.command.run({ command: 'pigment', args: 'manager' } as never) as { text?: string }
+  expect(sets).toEqual([expect.objectContaining({ key: 'pigment.role', value: 'manager' })])
+  expect(r.text).toBe('Switching to the sprint view.')
+  const same = await $.command.run({ command: 'pigment', args: 'developer' } as never) as { text?: string }
+  expect(same.text).toBe('Your work view is open.') // already the developer view: nothing to change
+  expect(sets.length).toBe(1)
+  const odd = await $.command.run({ command: 'pigment', args: 'boss' } as never) as { text?: string }
+  expect(odd.text).toMatch(/two views/)
 })
 
 test('the title names the project, then the view', () => {

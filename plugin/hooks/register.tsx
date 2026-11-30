@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
   activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, MIN_LOG_MS, logOfferMs, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, modelName, modelsText, paneTitle, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
+  isLogStatus, jiraStarted, MIN_LOG_MS, logOfferMs, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import { figureCells, figureSvg } from './figures'
 import type { BranchOwner, JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
@@ -618,7 +618,7 @@ export const register: Register = (on, options) => {
       storageCard: (c.status === 'unchosen' || c.status === 'cloud-needs-key') && !hidden ? 'ask' : 'hidden',
     }))
 
-    await $.command.register({ name: 'pigment', description: 'Show what your work, your task and the sprint cost' })
+    await $.command.register({ name: 'pigment', description: 'Show what your work, your task and the sprint cost; manager or developer switches the view', argumentHint: 'manager | developer' })
     if (isMeasured || role === 'manager') void $.ui.open({ id: PANE, title: c.title || paneTitle(role, c.root) })
     void checkLogOffer($, c, true)
     if (role === 'manager') {
@@ -628,7 +628,15 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  on('command.run', { command: 'pigment' }, async $ => {
+  on('command.run', { command: 'pigment' }, async ($, e) => {
+    // "/pigment manager" or "/pigment developer": the View setting, as /config would change it. Pigment reloads with it.
+    const asked = viewFrom((e as { args?: string }).args ?? '')
+    if (asked && asked !== role) {
+      const r = await $.config.set({ key: 'pigment.role', value: asked }).catch((err: unknown) => ({ deny: String((err as Error)?.message ?? err) }))
+      if (r.deny !== undefined) return { text: `I couldn't switch the view (${r.deny}). It's in /config, under Pigment (View).` }
+      return { text: asked === 'manager' ? 'Switching to the sprint view.' : 'Switching to your work view.' }
+    }
+    if ((e as { args?: string }).args?.trim() && !asked) return { text: 'I know two views: /pigment manager for the sprint, /pigment developer for your work.' }
     await $.ui.open({ id: PANE, title: c.title || paneTitle(role, c.root) })
     if (role === 'manager') await refreshSprint($, c)
     return { text: role === 'manager' ? 'The sprint view is open.' : 'Your work view is open.' }
