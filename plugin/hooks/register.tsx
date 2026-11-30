@@ -3,7 +3,7 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
-  activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, teamNow, silentNote, parseConfig, parseLines,
+  activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, movesBranch, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, teamNow, silentNote, parseConfig, parseLines,
   isLogStatus, jiraStarted, MIN_LOG_MS, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, paneTitle, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import { figureCells, figureSvg } from './figures'
@@ -61,6 +61,10 @@ type Ctx = {
   refreshing?: Promise<void>
   /** The pane's title as last set, so it's set again only when the sprint changes. */
   title: string
+  /** This session's task: the branch it started on, or one it moved to itself. */
+  ticket: string
+  /** The folder the ticket was read in. */
+  ticketRoot: string
 }
 
 function jiraBase(c: Ctx) { return `https://${c.jiraSite.replace(/^https?:\/\//, '').replace(/\/+$/, '')}` }
@@ -372,9 +376,16 @@ async function loadLedger($: EngineInterface, c: Ctx): Promise<Ledger> {
   return ((await $.store.get(ledgerKey(c))) as Ledger | undefined) ?? emptyLedger()
 }
 
-async function branchTicket($: EngineInterface, c: Ctx): Promise<string> {
-  const r = await $.process.run(['git', 'branch', '--show-current'], { cwd: c.root }).catch(() => null)
+async function branchTicket($: EngineInterface, c: Ctx, root = c.root): Promise<string> {
+  const r = await $.process.run(['git', 'branch', '--show-current'], { cwd: root }).catch(() => null)
   return r && r.exitCode === 0 ? ticketFrom(r.stdout) : NO_TICKET
+}
+
+/** Reads the branch again, for this session only: at its start, after it moved the branch, or in a new folder (a worktree). */
+async function settleTicket($: EngineInterface, c: Ctx, root = c.root): Promise<string> {
+  c.ticket = await branchTicket($, c, root)
+  c.ticketRoot = root
+  return c.ticket
 }
 
 
@@ -533,6 +544,8 @@ export const register: Register = (on, options) => {
     jiraLookedAt: -Infinity,
     jiraWhy: '',
     lastStatusCheck: 0,
+    ticket: NO_TICKET,
+    ticketRoot: '',
     title: '',
   }
   const role = c.role
@@ -542,7 +555,7 @@ export const register: Register = (on, options) => {
     c.root = await $.session.root()
     c.sessionId = await $.session.id()
     const isMeasured = isInside(c.root, c.folder)
-    const ticket = isMeasured ? await branchTicket($, c) : NO_TICKET
+    const ticket = isMeasured ? await settleTicket($, c) : NO_TICKET
     const l = isMeasured ? await loadLedger($, c) : emptyLedger()
     let waiting = 0
     let hidden = false
@@ -585,11 +598,20 @@ export const register: Register = (on, options) => {
     return { text: role === 'manager' ? 'The sprint view is open.' : 'Your work view is open.' }
   })
 
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const result = await next(e)
+    const command = (e as { command?: unknown }).command
+    if (typeof command === 'string' && movesBranch(command)) await settleTicket($, c, c.ticketRoot || c.root)
+    return result
+  })
+
   on('prompt.submit', async ($, e, next) => {
     const w = await read($, work)
     if (w.isMeasured) {
       const now = await $.session.usage()
-      const ticket = await branchTicket($, c)
+      // Another session in the same checkout may have switched the branch: that isn't this session's task.
+      const root = await $.session.root().catch(() => c.root)
+      const ticket = root !== c.ticketRoot ? await settleTicket($, c, root) : c.ticket
       const label = e.text.replace(/\s+/g, ' ').trim().slice(0, 60) || '(no text)'
       const at = await $.clock.now()
       const l = ticket === w.ticket ? null : await loadLedger($, c)

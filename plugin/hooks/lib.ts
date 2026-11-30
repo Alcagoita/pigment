@@ -33,6 +33,16 @@ export function quietFrom(sessions: LiveSession[], now: number): LiveSession[] {
 }
 
 /** The ticket a branch belongs to: `KAN-55-invite-link` → `KAN-55`, `12-invite` → `#12`. */
+/**
+ * Whether this session's own shell command may have moved the project's branch.
+ * A checkout shares one branch between every session open in it, so a session's task
+ * changes only when it moves the branch itself; a command run in another folder doesn't count.
+ */
+export function movesBranch(command: string): boolean {
+  if (/(^|[;&|(]\s*)(cd|pushd)\s|\bgit\s+-C\s/.test(command)) return false
+  return /\bgit\s+(checkout|switch)\b|\bgit\s+worktree\s+add\b|\bgh\s+pr\s+checkout\b/.test(command)
+}
+
 export function ticketFrom(branch: string): string {
   const name = branch.trim().replace(/^(feature|bugfix|fix|hotfix)\//, '')
   const jira = /^([A-Z][A-Z0-9]{1,9}-\d+)(\b|[-_])/.exec(name)
