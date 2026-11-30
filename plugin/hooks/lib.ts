@@ -1,5 +1,5 @@
 // Pure helpers: no $ calls, so they are easy to test.
-import type { Ledger, LiveSession, PromptCost, Signal, TaskCost, Work } from '../types'
+import type { Ledger, LiveSession, PersonCost, PersonTask, PromptCost, Signal, TaskCost, Work } from '../types'
 
 export const NO_TICKET = 'No ticket'
 
@@ -235,6 +235,37 @@ export function fromLines(lines: Line[]): { tasks: TaskCost[]; sessions: LiveSes
   return { tasks: [...tasks.values()], sessions: [...sessions.values()] }
 }
 
+/** Per person and task, from local lines: the same shape the team server's /v1/people gives. */
+export function peopleFrom(lines: Line[]): PersonTask[] {
+  const rows = new Map<string, PersonTask>()
+  for (const l of lines) {
+    const k = `${l.person}\u0000${l.ticket}`
+    const r = rows.get(k) ?? { person: l.person, ticket: l.ticket, usd: 0, prompts: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, activeMs: 0 }
+    rows.set(k, {
+      ...r, usd: r.usd + l.usd, prompts: r.prompts + 1, input: r.input + (l.input ?? 0), output: r.output + (l.output ?? 0),
+      cacheRead: r.cacheRead + (l.cacheRead ?? 0), cacheWrite: r.cacheWrite + (l.cacheWrite ?? 0), activeMs: r.activeMs + (l.activeMs ?? 0),
+    })
+  }
+  return [...rows.values()]
+}
+
+/** Each person's totals over the given tasks, highest cost first. */
+export function peopleCost(rows: PersonTask[], tickets: string[]): PersonCost[] {
+  const wanted = new Set(tickets)
+  const by = new Map<string, PersonCost & { seen: Set<string> }>()
+  for (const r of rows) {
+    if (!wanted.has(r.ticket)) continue
+    const p = by.get(r.person) ?? { person: r.person, usd: 0, prompts: 0, activeMs: 0, tasks: 0, tokens: 0, cacheRead: 0, seen: new Set<string>() }
+    p.seen.add(r.ticket)
+    by.set(r.person, {
+      ...p, usd: p.usd + (r.usd ?? 0), prompts: p.prompts + (r.prompts ?? 0), activeMs: p.activeMs + (r.activeMs ?? 0),
+      tokens: p.tokens + (r.input ?? 0) + (r.output ?? 0) + (r.cacheRead ?? 0) + (r.cacheWrite ?? 0),
+      cacheRead: p.cacheRead + (r.cacheRead ?? 0), tasks: p.seen.size,
+    })
+  }
+  return [...by.values()].map(({ seen: _, ...p }) => p).sort((a, b) => b.usd - a.usd || a.person.localeCompare(b.person))
+}
+
 // ── Time per task ─────────────────────────────────────────────────────
 
 /** From this share of its estimate, a task is worth a look. */
@@ -421,7 +452,7 @@ export function sprintSlug(name: string): string {
 export function summaryMarkdown(
   name: string,
   tasks: TaskCost[],
-  opts: { startDate?: string; endDate?: string; hasEnded: boolean; writtenAt: number },
+  opts: { startDate?: string; endDate?: string; hasEnded: boolean; writtenAt: number; people?: PersonCost[] | null },
 ): { text: string; usd: number; prompts: number; activeMs: number } {
   const usdTotal = tasks.reduce((n, t) => n + t.usd, 0)
   const prompts = tasks.reduce((n, t) => n + t.prompts, 0)
@@ -450,8 +481,26 @@ export function summaryMarkdown(
     '|---|---|---|---|---|---|---|',
     ...rows,
     '',
+    ...peopleSection(opts.people),
   ].filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n')
   return { text, usd: usdTotal, prompts, activeMs }
+}
+
+function peopleSection(people: PersonCost[] | null | undefined): string[] {
+  if (people === undefined) return []
+  if (people === null) return ['## By person', '', "I couldn't get the cost per person from the team server. It may need updating: see Pigment's README.", '']
+  if (people.length === 0) return []
+  const share = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '')
+  return [
+    '## By person',
+    '',
+    'Tokens count everything sent and received. Cache reads are context reused rather than sent again; they cost far less.',
+    '',
+    '| Person | Cost | Tokens | Cache reads | Prompts | Worked | Tasks |',
+    '|---|---|---|---|---|---|---|',
+    ...people.map(p => `| ${p.person.replace(/\|/g, '/')} | ${usd(p.usd)} | ${tokens(p.tokens)} | ${share(p.cacheRead, p.tokens)} | ${p.prompts} | ${p.activeMs ? duration(p.activeMs) : ''} | ${p.tasks} |`),
+    '',
+  ]
 }
 
 /** A task in development is worth a word after an hour with no numbers for it (weekends left out). */

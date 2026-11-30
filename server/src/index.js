@@ -6,6 +6,8 @@
 //   POST /v1/heartbeat  {session, person, ticket, usd, ended?}   ended: the session closed
 //   GET  /v1/tasks      -> [{ticket, usd, prompts, firstAt, lastAt, activeMs}]   (all tasks; the mod picks the sprint's)
 //   GET  /v1/live       -> [{session, person, ticket, usd, lastAt}] open sessions seen in the last 12 hours
+//   GET  /v1/people     -> [{person, ticket, usd, prompts, input, output, cacheRead, cacheWrite, activeMs}]
+//                          per person and task, read only when a sprint summary is written
 
 const OPEN_MS = 12 * 3_600_000
 const MAX_ACTIVE_MS = 24 * 3_600_000
@@ -60,6 +62,15 @@ export async function handle(request, env, now = Date.now()) {
   if (request.method === 'GET' && url.pathname === '/v1/tasks') {
     const { results } = await env.DB.prepare(
       'SELECT ticket, SUM(usd) AS usd, COUNT(*) AS prompts, MIN(at) AS firstAt, MAX(at) AS lastAt, SUM(active_ms) AS activeMs FROM prompts GROUP BY ticket'
+    ).all()
+    return json(results)
+  }
+
+  if (request.method === 'GET' && url.pathname === '/v1/people') {
+    const { results } = await env.DB.prepare(
+      `SELECT person, ticket, SUM(usd) AS usd, COUNT(*) AS prompts, SUM(input) AS input, SUM(output) AS output,
+         SUM(cache_read) AS cacheRead, SUM(cache_write) AS cacheWrite, SUM(active_ms) AS activeMs
+       FROM prompts GROUP BY person, ticket`
     ).all()
     return json(results)
   }

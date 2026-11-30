@@ -55,6 +55,11 @@ assert.equal(open.find(s => s.session === 's2').lastAt, T0 + 3)
 const later = await (await handle(req('GET', '/v1/live'), env, T0 + 13 * 3_600_000)).json()
 assert.equal(later.length, 0, 'sessions silent for 12 hours are left alone')
 
+const people = await (await handle(req('GET', '/v1/people'), env, T0 + 5)).json()
+const ana = people.find(r => r.person === 'Ana' && r.ticket === 'KAN-55')
+assert.deepEqual([ana.usd, ana.prompts, ana.input, ana.output, ana.cacheRead, ana.cacheWrite, ana.activeMs], [10, 3, 30, 15, 300, 0, 1_800_000])
+assert.equal(people.find(r => r.person === 'Rui').usd, 33)
+
 const cols = db.prepare("SELECT name FROM pragma_table_info('prompts')").all().map(r => r.name)
 assert.ok(!cols.includes('label') && !cols.includes('text'), 'no prompt text is stored')
 assert.equal((await handle(req('POST', '/v1/prompt', { person: 'x' }), env, T0)).status, 400)

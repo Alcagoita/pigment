@@ -52,7 +52,7 @@ Pick one in `/config`, under Pigment (**View**).
 - **In development** — every task in an in-progress status, with its time so far (`KAN-045 · 5h of 6h`, `KAN-96 · 2h`); the ones worth a look come first
 - **By task** — each ticket in the sprint with its cost and time; spending on branches without a ticket shows as "No ticket"
 - **Working now** — each session active in the last ten minutes, with its person, task and running cost
-- **Sprint summary** — when Jira's open sprint ends, Pigment writes `.pigment/sprints/sprint-22.md` with the total cost, prompts and worked time, and a row per task (cost, prompts, worked, estimate, state). **Write a summary now** does the same for the sprint so far. The card offers **Copy the summary** for a retro or a release note.
+- **Sprint summary** — when Jira's open sprint ends, Pigment writes `.pigment/sprints/sprint-22.md` with the total cost, prompts and worked time, a row per task (cost, prompts, worked, estimate, state), and a row per person (cost, tokens, the share that is cache reads, prompts, worked, tasks), highest cost first. **Write a summary now** does the same for the sprint so far, so the cost per person is there whenever you ask, not only at the end. The team server works it out only when a summary is written, not on every refresh. The card offers **Copy the summary** for a retro or a release note.
 
 **Time is worked time**, not the clock on the wall: each prompt's turn, plus the reading and thinking before it when the gap is under 15 minutes. Longer pauses, nights and weekends don't count. Every person's sessions on a ticket add up.
 
@@ -92,6 +92,8 @@ Whoever sets up the project does this once.
 3. Commit `.pigment/` and `.claude/settings.json`. From then on, **everyone who opens the project in Claude Code is offered Pigment** — no install line to share.
 4. Nothing to do for the key on this computer: Pigment finds the one the setup saved and connects by itself. For the sprint list, nothing either if Claude Code has the Atlassian connector signed in; otherwise add the Jira site, project key, email and API token in `/config` under Pigment.
 5. Share the team key with each developer privately: a password manager or a direct message, never the repository or a public channel.
+
+**Updating the team server.** When a Pigment release adds something to the server (0.15.0 added the cost per person), run the same line again from an up-to-date clone: `server/setup.sh --project /path/to/your/project`. It finds the database and the saved team key, keeps both, and deploys the new server. Until then, the summary says it couldn't get the cost per person.
 
 ## Developer setup (joining a team)
 
