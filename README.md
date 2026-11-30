@@ -26,6 +26,8 @@ In Claude Code:
 
 Answer `y` to add the marketplace, then pick a scope. The pane opens on the side; `/pigment` reopens it.
 
+Pigment needs Claude Code 2.1.330 or later. An older one stops the install with `Unrecognized key: "options"`; run `claude update` and install again. The desktop app is usually ahead of the terminal's `claude`, so check with `claude --version`.
+
 ## Two views
 
 <picture>
