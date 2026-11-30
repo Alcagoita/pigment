@@ -28,6 +28,8 @@ export type Work = {
   ticket: string
   sessionUsd: number
   taskUsd: number
+  /** With no ticket: the task another session in this folder is working on. */
+  heldTicket?: string
   /** This task's cost by model, on this computer. */
   taskModels?: Record<string, number>
   hasUnknownPrice: boolean

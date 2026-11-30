@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, summaryMarkdown, modelName, modelsText, paneTitle, movesBranch, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, summaryMarkdown, modelName, modelsText, paneTitle, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
 import type { PromptCost } from '../types'
@@ -394,35 +394,79 @@ test('worklog and summary helpers', () => {
   expect(sum.text).toMatch(/\| KAN-55 \| Invite \/ link \| \$10\.00 \| 30 \| 5h \| 6h \| done \|/)
 })
 
-test('another session switching the shared checkout doesn\'t move this session\'s task', async ($, on) => {
-  const branch = { name: 'KAN-55-invite-link' }
-  engine(on, branch, { usd: 0.5, percent: 30 })
-  on('tool.run', () => ({ result: '' }) as never)
-  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
-  branch.name = 'KAN-502-motoring' // another session in /work/app ran git checkout
-  await $.prompt.submit({ text: 'Keep going' } as never)
-  let ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /^This task · KAN-55$/ })).toBeTruthy()
-  await ui.unmount()
-  // This session moves the branch itself: now it is its task.
-  await $.tool.call({ tool: 'Bash', command: 'git checkout KAN-502-motoring' } as never)
-  await $.prompt.submit({ text: 'On to motoring' } as never)
-  ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /^This task · KAN-502$/ })).toBeTruthy()
-  await ui.unmount()
+test('whose branch it is: the session that moved it, or nobody else open', () => {
+  const now = 10 * HOLD_MS
+  const open = (session: string, ticket: string) => ({ session, person: 'me', ticket, usd: 0, lastAt: now - 60_000 })
+  expect(ticketFor(NO_TICKET, 'me', undefined, [], now)).toEqual({ ticket: NO_TICKET })
+  expect(ticketFor('KAN-510', 'me', undefined, [], now)).toEqual({ ticket: 'KAN-510' })
+  // I moved it there: mine, whoever else is open.
+  expect(ticketFor('KAN-510', 'me', { ticket: 'KAN-510', session: 'me', at: 0 }, [open('b', 'KAN-510')], now)).toEqual({ ticket: 'KAN-510' })
+  // Another open session moved it there: not mine.
+  expect(ticketFor('KAN-510', 'me', { ticket: 'KAN-510', session: 'b', at: now }, [open('b', 'KAN-510')], now)).toEqual({ ticket: NO_TICKET, heldBy: 'KAN-510' })
+  // It moved it and closed: mine.
+  expect(ticketFor('KAN-510', 'me', { ticket: 'KAN-510', session: 'b', at: 0 }, [{ ...open('b', 'KAN-510'), endedAt: now - 1 }], now)).toEqual({ ticket: 'KAN-510' })
+  expect(ticketFor('KAN-510', 'me', { ticket: 'KAN-510', session: 'b', at: now - 2 * HOLD_MS }, [], now)).toEqual({ ticket: 'KAN-510' })
+  // No record of who moved it and another session open, even on an older task: unsure, so none.
+  expect(ticketFor('KAN-510', 'me', undefined, [open('b', 'KAN-502')], now)).toEqual({ ticket: NO_TICKET, heldBy: 'KAN-510' })
+  expect(ticketFor('KAN-510', 'me', { ticket: 'KAN-502', session: 'b', at: now }, [open('b', 'KAN-502')], now)).toEqual({ ticket: NO_TICKET, heldBy: 'KAN-510' })
+  // My own entry and long-quiet sessions don't count.
+  expect(ticketFor('KAN-510', 'me', undefined, [open('me', 'KAN-510'), { ...open('b', 'KAN-1'), lastAt: now - HOLD_MS - 1 }], now)).toEqual({ ticket: 'KAN-510' })
+
+  expect(mayMoveBranch('cd /Users/a/Brush && git checkout -q -b KAN-510-pet origin/develop')).toBe(true)
+  expect(mayMoveBranch('gh pr checkout 42')).toBe(true)
+  expect(mayMoveBranch('npm test')).toBe(false)
+  expect(claimsBranch('git switch KAN-510-pet', 'KAN-510-pet')).toBe(true)
+  expect(claimsBranch('cd ~/Brush && git checkout KAN-510-pet && git log', 'KAN-510-pet')).toBe(true)
+  expect(claimsBranch('git checkout KAN-510-pet-sitting', 'KAN-510-pet')).toBe(false)
+  expect(claimsBranch('git log KAN-510-pet', 'KAN-510-pet')).toBe(false)
 })
 
-test('a session moves its own task only when it moves the branch itself', () => {
-  expect(movesBranch('git checkout -b KAN-12-thing')).toBe(true)
-  expect(movesBranch('git switch develop')).toBe(true)
-  expect(movesBranch('git fetch && git checkout KAN-9')).toBe(true)
-  expect(movesBranch('gh pr checkout 42')).toBe(true)
-  expect(movesBranch('git worktree add ../w KAN-3')).toBe(true)
-  // In another folder: not this project's branch.
-  expect(movesBranch('cd ~/pigment && git checkout -b fix')).toBe(false)
-  expect(movesBranch('git -C ~/pigment switch main')).toBe(false)
-  expect(movesBranch('git status')).toBe(false)
-  expect(movesBranch('git checkout -- src/a.ts')).toBe(true) // harmless: the branch is read again and stays
+test('a session keeps its own task in a shared checkout, and takes the one it moves to', async ($, on) => {
+  const branch = { name: 'KAN-55-invite-link' }
+  const store = engine(on, branch, { usd: 0.5, percent: 30 })
+  let moveTo: string | undefined
+  on('tool.run', () => { if (moveTo) branch.name = moveTo; return { result: '' } as never })
+  const task = async (ticket: RegExp) => {
+    const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+    const found = await ui.find({ type: 'Text', text: ticket })
+    await ui.unmount()
+    return found
+  }
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  expect(store.get('branchOwner:/work/app')).toMatchObject({ ticket: 'KAN-55', session: 'sess-1' })
+  // Another session switches the shared checkout: not this session's task.
+  branch.name = 'KAN-502-motoring'
+  await $.prompt.submit({ text: 'Keep going' } as never)
+  expect(await task(/^This task · KAN-55$/)).toBeTruthy()
+  // A command in another folder that leaves this folder's branch alone changes nothing.
+  moveTo = undefined
+  await $.tool.call({ tool: 'Bash', command: 'cd ~/pigment && git checkout -b fix' } as never)
+  await $.prompt.submit({ text: 'Still here' } as never)
+  expect(await task(/^This task · KAN-55$/)).toBeTruthy()
+  // This session cuts a branch, with a cd into its own folder first: its task now.
+  moveTo = 'KAN-510-pet-sitting'
+  await $.tool.call({ tool: 'Bash', command: 'cd /work/app && git checkout -q -b KAN-510-pet-sitting origin/develop' } as never)
+  await $.prompt.submit({ text: 'Pets' } as never)
+  expect(await task(/^This task · KAN-510$/)).toBeTruthy()
+  expect(store.get('branchOwner:/work/app')).toMatchObject({ ticket: 'KAN-510', session: 'sess-1' })
+})
+
+test('a session starting on a branch another open session moved there takes no task, until it claims it', async ($, on) => {
+  const branch = { name: 'KAN-510-pet-sitting' }
+  const store = engine(on, branch, { usd: 0.5, percent: 30 })
+  on('tool.run', () => ({ result: '' }) as never)
+  store.set('branchOwner:/work/app', { ticket: 'KAN-510', session: 'other', at: 1_000_000 - 60_000 })
+  store.set('ledger:/work/app', { tasks: {}, sessions: { other: { session: 'other', person: 'me', ticket: 'KAN-510', usd: 1, lastAt: 1_000_000 - 60_000 } } })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  let ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^This task · No ticket$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /can't tell whose KAN-510 is/ })).toBeTruthy()
+  await ui.unmount()
+  await $.tool.call({ tool: 'Bash', command: 'git switch KAN-510-pet-sitting' } as never)
+  await $.prompt.submit({ text: 'Mine too' } as never)
+  ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^This task · KAN-510$/ })).toBeTruthy()
+  await ui.unmount()
 })
 
 test('models by name, and by share of cost', () => {

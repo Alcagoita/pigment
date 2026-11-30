@@ -3,11 +3,11 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
-  activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, movesBranch, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, teamNow, silentNote, parseConfig, parseLines,
+  activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, teamNow, silentNote, parseConfig, parseLines,
   isLogStatus, jiraStarted, MIN_LOG_MS, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, modelName, modelsText, paneTitle, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import { figureCells, figureSvg } from './figures'
-import type { JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
+import type { BranchOwner, JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
 
 const PANE = 'pigment'
 const REFRESH_MS = 15_000
@@ -65,6 +65,8 @@ type Ctx = {
   ticket: string
   /** The folder the ticket was read in. */
   ticketRoot: string
+  /** With no ticket: the one another session in this folder holds. */
+  heldTicket?: string
 }
 
 function jiraBase(c: Ctx) { return `https://${c.jiraSite.replace(/^https?:\/\//, '').replace(/\/+$/, '')}` }
@@ -376,15 +378,36 @@ async function loadLedger($: EngineInterface, c: Ctx): Promise<Ledger> {
   return ((await $.store.get(ledgerKey(c))) as Ledger | undefined) ?? emptyLedger()
 }
 
-async function branchTicket($: EngineInterface, c: Ctx, root = c.root): Promise<string> {
+async function branchName($: EngineInterface, root: string): Promise<string> {
   const r = await $.process.run(['git', 'branch', '--show-current'], { cwd: root }).catch(() => null)
-  return r && r.exitCode === 0 ? ticketFrom(r.stdout) : NO_TICKET
+  return r && r.exitCode === 0 ? r.stdout.trim() : ''
 }
 
-/** Reads the branch again, for this session only: at its start, after it moved the branch, or in a new folder (a worktree). */
-async function settleTicket($: EngineInterface, c: Ctx, root = c.root): Promise<string> {
-  c.ticket = await branchTicket($, c, root)
+async function branchTicket($: EngineInterface, c: Ctx, root = c.root): Promise<string> {
+  return ticketFrom(await branchName($, root))
+}
+
+function ownerKey(root: string) { return `branchOwner:${root}` }
+
+/** This session moved (or claimed) the folder's branch: its task now, and the folder remembers whose it is. */
+async function takeBranch($: EngineInterface, c: Ctx, root: string, ticket: string) {
+  c.ticket = ticket
+  c.heldTicket = undefined
   c.ticketRoot = root
+  if (ticket !== NO_TICKET) await $.store.set(ownerKey(root), { ticket, session: c.sessionId, at: await $.clock.now() } satisfies BranchOwner)
+}
+
+/** The task this session takes from its folder: at its start, when Pigment reloads, or in a new folder (a worktree). */
+async function settleTicket($: EngineInterface, c: Ctx, root = c.root): Promise<string> {
+  const branch = await branchTicket($, c, root)
+  const owner = (await $.store.get(ownerKey(root))) as BranchOwner | undefined
+  const sessions = Object.values(((await $.store.get(`ledger:${root}`)) as Ledger | undefined)?.sessions ?? {})
+  const r = ticketFor(branch, c.sessionId, owner, sessions, await $.clock.now())
+  if (r.heldBy) {
+    c.ticket = NO_TICKET
+    c.heldTicket = r.heldBy
+    c.ticketRoot = root
+  } else await takeBranch($, c, root, r.ticket)
   return c.ticket
 }
 
@@ -578,7 +601,7 @@ export const register: Register = (on, options) => {
       sessionId: c.sessionId,
       sessionUsd: prev.sessionId === c.sessionId ? prev.sessionUsd : startUsage?.cost?.usd ?? 0,
       contextPercent: prev.sessionId === c.sessionId ? prev.contextPercent : startUsage?.context.percent,
-      isMeasured, folder: c.folder, role, ticket, taskUsd: l.tasks[ticket]?.usd ?? 0, taskModels: l.tasks[ticket]?.models,
+      isMeasured, folder: c.folder, role, ticket, heldTicket: c.heldTicket, taskUsd: l.tasks[ticket]?.usd ?? 0, taskModels: l.tasks[ticket]?.models,
       storage: c.status, serverUrl: c.server || undefined, waiting,
       storageCard: (c.status === 'unchosen' || c.status === 'cloud-needs-key') && !hidden ? 'ask' : 'hidden',
     }))
@@ -599,10 +622,17 @@ export const register: Register = (on, options) => {
     return { text: role === 'manager' ? 'The sprint view is open.' : 'Your work view is open.' }
   })
 
+  // The branch before and after this session's own command: if it moved, this session moved it.
+  // A command in another folder, or by another session meanwhile, leaves this one's task alone.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    const result = await next(e)
     const command = (e as { command?: unknown }).command
-    if (typeof command === 'string' && movesBranch(command)) await settleTicket($, c, c.ticketRoot || c.root)
+    const root = c.ticketRoot || c.root
+    if (typeof command !== 'string' || !root || !mayMoveBranch(command)) return next(e)
+    const before = await branchName($, root)
+    const result = await next(e)
+    const after = await branchName($, root)
+    if (after !== before) await takeBranch($, c, root, ticketFrom(after))
+    else if (c.heldTicket && claimsBranch(command, after)) await takeBranch($, c, root, ticketFrom(after))
     return result
   })
 
@@ -617,7 +647,7 @@ export const register: Register = (on, options) => {
       const at = await $.clock.now()
       const l = ticket === w.ticket ? null : await loadLedger($, c)
       await update($, work, x => ({
-        ...x, ticket, taskUsd: l ? l.tasks[ticket]?.usd ?? 0 : x.taskUsd, taskModels: l ? l.tasks[ticket]?.models : x.taskModels,
+        ...x, ticket, heldTicket: c.heldTicket, taskUsd: l ? l.tasks[ticket]?.usd ?? 0 : x.taskUsd, taskModels: l ? l.tasks[ticket]?.models : x.taskModels,
         pendingUsd: now.cost?.usd ?? x.sessionUsd, pendingLabel: label, pendingAt: at,
       }))
     }
@@ -1046,7 +1076,11 @@ export const register: Register = (on, options) => {
         ], AMBER_SOFT)}
         {stack([
           figure('This prompt', last ? usd(last.usd) : '—', last ? [last.model ? modelName(last.model) : '', `${tokens(last.output)} written · ${tokens(last.cacheRead)} read from memory`].filter(Boolean).join(' · ') : null),
-          figure(`This task · ${w.ticket}`, usd(w.taskUsd), w.ticket === NO_TICKET ? "This branch isn't named after a ticket, so I'm keeping it apart." : modelsText(w.taskModels) || null),
+          figure(`This task · ${w.ticket}`, usd(w.taskUsd), w.ticket === NO_TICKET
+            ? (w.heldTicket
+              ? `Another session is open in this folder, so I can't tell whose ${w.heldTicket} is and I'm keeping this one apart. If it's yours, run git switch with its branch in this session.`
+              : "This branch isn't named after a ticket, so I'm keeping it apart.")
+            : modelsText(w.taskModels) || null),
           sessionSection(sessionNote),
         ])}
         {w.storage === 'cloud' && w.waiting > 0 && <Text dimColor size="caption">{w.waiting} waiting to reach the team server. I'll keep trying.</Text>}
