@@ -52,6 +52,21 @@ export type Work = {
 }
 
 /** One task's total. */
+/** One person's numbers on one task (the team server's /v1/people, or the local files). */
+export type PersonTask = {
+  person: string; ticket: string; usd: number; prompts: number
+  input: number; output: number; cacheRead: number; cacheWrite: number; activeMs: number
+}
+
+/** One person's totals over a sprint's tasks, for the sprint summary. */
+export type PersonCost = {
+  person: string; usd: number; prompts: number; activeMs: number; tasks: number
+  /** Everything sent and received, cache reads included. */
+  tokens: number
+  /** The part that is cache reads: high means context was reused rather than sent again. */
+  cacheRead: number
+}
+
 export type TaskCost = {
   ticket: string; summary?: string; usd: number; prompts: number; lastAt: number
   /** First prompt Pigment counted on this ticket. */

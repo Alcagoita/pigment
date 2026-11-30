@@ -1,10 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
-import type { Ledger, LiveSession, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
+import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
   activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, MIN_LOG_MS, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
+  isLogStatus, jiraStarted, MIN_LOG_MS, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import { figureCells, figureSvg } from './figures'
 import type { JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
@@ -196,9 +196,27 @@ async function logWork($: EngineInterface, c: Ctx, offer: { ticket: string; ms: 
 }
 
 /** Writes `.pigment/sprints/<sprint>.md` and shows it in the sprint view. */
+/** Every line in this project's .pigment folder (every person's files), plus the ones still waiting to be sent. */
+async function localLines($: EngineInterface, c: Ctx): Promise<Line[]> {
+  const dir = `${c.root}/.pigment`
+  const files = (await $.fs.exists(dir)) ? (await $.fs.list(dir)).filter(f => f.kind === 'file' && f.name.endsWith('.jsonl')) : []
+  const lines = (await Promise.all(files.map(f => $.fs.read(`${dir}/${f.name}`)))).flatMap(parseLines)
+  return [...lines, ...(await loadQueue($, c))]
+}
+
+/** Per person and task: asked of the team server only when a summary is written. null: the server couldn't say. */
+async function peopleRows($: EngineInterface, c: Ctx): Promise<PersonTask[] | null> {
+  if (c.hasServer) {
+    try { return (await getJson($, `${c.server}/v1/people`, { authorization: `Bearer ${c.teamKey}` })) as PersonTask[] } catch { return null }
+  }
+  return c.status === 'local' ? peopleFrom(await localLines($, c)) : null
+}
+
 async function writeSummary($: EngineInterface, c: Ctx, name: string, tasks: TaskCost[], dates: { startDate?: string; endDate?: string }, hasEnded: boolean) {
   const now = await $.clock.now()
-  const sum = summaryMarkdown(name, tasks, { ...dates, hasEnded, writtenAt: now })
+  const rows = await peopleRows($, c)
+  const people = rows ? peopleCost(rows, tasks.map(t => t.ticket)) : null
+  const sum = summaryMarkdown(name, tasks, { ...dates, hasEnded, writtenAt: now, people })
   const path = `.pigment/sprints/${sprintSlug(name)}.md`
   await $.fs.write(`${c.root}/${path}`, sum.text)
   await update($, sprint, x => (x ? { ...x, summary: { name, path, text: sum.text, usd: sum.usd, prompts: sum.prompts, activeMs: sum.activeMs, hasEnded } } : x))
@@ -434,10 +452,7 @@ async function doRefresh($: EngineInterface, c: Ctx) {
     }
   } else if (c.status === 'local') {
     // Every person's files in this project's .pigment folder, plus this computer's live sessions.
-    const dir = `${c.root}/.pigment`
-    const files = (await $.fs.exists(dir)) ? (await $.fs.list(dir)).filter(f => f.kind === 'file' && f.name.endsWith('.jsonl')) : []
-    const lines = (await Promise.all(files.map(f => $.fs.read(`${dir}/${f.name}`)))).flatMap(parseLines)
-    const fromFiles = fromLines([...lines, ...(await loadQueue($, c))])
+    const fromFiles = fromLines(await localLines($, c))
     costs = fromFiles.tasks
     const mine = Object.values((await loadLedger($, c)).sessions)
     live = [...mine, ...fromFiles.sessions.filter(f => !mine.some(m => m.session === f.session))]

@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, summaryMarkdown, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, summaryMarkdown, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
 import type { PromptCost } from '../types'
@@ -389,6 +389,28 @@ test('worklog and summary helpers', () => {
   expect(sum.text).toMatch(/- \*\*Worked time:\*\* 1d 7h/)
   expect(sum.text).toMatch(/\| KAN-88 \|  \| \$33\.10 \| 90 \| 1d 2h \|  \| in development \|/)
   expect(sum.text).toMatch(/\| KAN-55 \| Invite \/ link \| \$10\.00 \| 30 \| 5h \| 6h \| done \|/)
+})
+
+test('cost per person over the sprint\'s tasks, in the summary', () => {
+  const H = 3_600_000
+  const line = (person: string, ticket: string, usd: number) => ({ at: 0, session: 's', person, ticket, usd, input: 100, output: 50, cacheRead: 800, cacheWrite: 50, activeMs: H })
+  const rows = peopleFrom([line('Ana', 'KAN-55', 4), line('Ana', 'KAN-55', 6), line('Ana', 'KAN-88', 1), line('Rui', 'KAN-88', 20), line('Rui', 'KAN-1', 99)])
+  expect(rows.find(r => r.person === 'Ana' && r.ticket === 'KAN-55')).toEqual({ person: 'Ana', ticket: 'KAN-55', usd: 10, prompts: 2, input: 200, output: 100, cacheRead: 1600, cacheWrite: 100, activeMs: 2 * H })
+  // KAN-1 is not in this sprint, so Rui's $99 on it doesn't count.
+  const people = peopleCost(rows, ['KAN-55', 'KAN-88'])
+  expect(people.map(p => [p.person, p.usd, p.prompts, p.tasks, p.tokens, p.cacheRead])).toEqual([
+    ['Rui', 20, 1, 1, 1000, 800],
+    ['Ana', 11, 3, 2, 3000, 2400],
+  ])
+  const tasks = [{ ticket: 'KAN-55', usd: 10, prompts: 2, lastAt: 0 }, { ticket: 'KAN-88', usd: 21, prompts: 2, lastAt: 0 }]
+  const opts = { hasEnded: true, writtenAt: 0 }
+  const sum = summaryMarkdown('Sprint 21', tasks, { ...opts, people })
+  expect(sum.text).toMatch(/## By person/)
+  expect(sum.text).toMatch(/\| Rui \| \$20\.00 \| 1k \| 80% \| 1 \| 1h \| 1 \|/)
+  expect(sum.text).toMatch(/\| Ana \| \$11\.00 \| 3k \| 80% \| 3 \| 3h \| 2 \|/)
+  expect(sum.text.indexOf('Rui')).toBeLessThan(sum.text.indexOf('| Ana'))
+  expect(summaryMarkdown('Sprint 21', tasks, { ...opts, people: null }).text).toMatch(/couldn't get the cost per person/)
+  expect(summaryMarkdown('Sprint 21', tasks, opts).text).not.toMatch(/By person/)
 })
 
 test('a task in Testing: offer to log the worked time, then log it in Jira', {
