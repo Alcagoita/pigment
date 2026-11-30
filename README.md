@@ -35,7 +35,7 @@ Pigment needs Claude Code 2.1.330 or later. An older one stops the install with 
   <img src="assets/views-light.svg" width="100%" alt="Pigment's two views with example numbers. Your work, for a developer: this prompt, this task, this session, Optimize now. The sprint, for a manager: the team working now, the sprint so far, a task close to its estimate, and every task in development with its time.">
 </picture>
 
-Pick one in `/config`, under Pigment (**View**).
+Pick one in `/config`, under Pigment (**View**), or type `/pigment manager` or `/pigment developer`.
 
 **Your work** (developer)
 - **This prompt** — what the last prompt cost, tokens written and read from memory

@@ -229,6 +229,14 @@ export type ProjectConfig = {
   jira?: { site: string; project: string }
 }
 
+/** The view a /pigment argument asks for: "manager" (or "sprint"), "developer" (or "dev", "work"); else none. */
+export function viewFrom(args: string): 'manager' | 'developer' | undefined {
+  const word = args.trim().toLowerCase()
+  if (word === 'manager' || word === 'sprint') return 'manager'
+  if (word === 'developer' || word === 'dev' || word === 'work') return 'developer'
+  return undefined
+}
+
 /** The pane's title: the project first, so it's always clear whose numbers these are. */
 export function paneTitle(role: 'developer' | 'manager', root: string, sprintName?: string): string {
   const project = root.replace(/\/+$/, '').split('/').pop() || ''
