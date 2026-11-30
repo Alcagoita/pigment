@@ -33,14 +33,45 @@ export function quietFrom(sessions: LiveSession[], now: number): LiveSession[] {
 }
 
 /** The ticket a branch belongs to: `KAN-55-invite-link` → `KAN-55`, `12-invite` → `#12`. */
+/** Which session moved a folder's branch, and to what: kept per folder, so a session starting there knows whose task it is. */
+export type BranchOwner = { ticket: string; session: string; at: number }
+
+/** How long a session that said nothing more is still taken to be open, for who holds a branch. */
+export const HOLD_MS = 4 * 3_600_000
+
+/** A command that may move the branch, so Pigment compares it before and after. */
+export function mayMoveBranch(command: string): boolean {
+  return /\b(git|gh)\b/.test(command)
+}
+
+/** A checkout or switch naming the branch already checked out: a session saying it is working on that branch too. */
+export function claimsBranch(command: string, branch: string): boolean {
+  if (!branch) return false
+  const name = branch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`\\bgit\\s+(checkout|switch)\\b[^;&|]*\\s${name}(\\s|$|[;&|])`).test(command)
+}
+
 /**
- * Whether this session's own shell command may have moved the project's branch.
- * A checkout shares one branch between every session open in it, so a session's task
- * changes only when it moves the branch itself; a command run in another folder doesn't count.
+ * The task a session takes from its folder's branch when it starts (or Pigment reloads). Two sessions share a
+ * checkout's branch, so the branch is this session's when it moved the branch there itself, when the session
+ * that did has closed, or, with no record of who moved it, when no other session is open in this folder.
+ * Unsure, it takes none: a task left out beats a task counted on the wrong one. `heldBy` is the branch's ticket.
  */
-export function movesBranch(command: string): boolean {
-  if (/(^|[;&|(]\s*)(cd|pushd)\s|\bgit\s+-C\s/.test(command)) return false
-  return /\bgit\s+(checkout|switch)\b|\bgit\s+worktree\s+add\b|\bgh\s+pr\s+checkout\b/.test(command)
+export function ticketFor(
+  branchTicket: string, me: string, owner: BranchOwner | undefined, sessions: LiveSession[], now: number,
+): { ticket: string; heldBy?: string } {
+  if (branchTicket === NO_TICKET) return { ticket: NO_TICKET }
+  const isOpen = (id: string, fallbackAt: number) => {
+    const s = sessions.find(x => x.session === id)
+    if (s) return s.endedAt === undefined && now - s.lastAt < HOLD_MS
+    return now - fallbackAt < HOLD_MS
+  }
+  if (owner && owner.ticket === branchTicket) {
+    if (owner.session === me || !isOpen(owner.session, owner.at)) return { ticket: branchTicket }
+    return { ticket: NO_TICKET, heldBy: branchTicket }
+  }
+  const other = sessions.find(s => s.session !== me && s.endedAt === undefined && now - s.lastAt < HOLD_MS)
+  return other ? { ticket: NO_TICKET, heldBy: branchTicket } : { ticket: branchTicket }
 }
 
 export function ticketFrom(branch: string): string {

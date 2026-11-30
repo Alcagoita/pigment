@@ -65,6 +65,8 @@ A session is **quiet** when it's still open but nothing has happened for 45 minu
 
 The ticket comes from the branch name: `KAN-55-invite-link` → KAN-55, `12-invite` → #12. A team that names branches after tickets needs nothing else.
 
+Sessions that share one folder share its branch, so each keeps its own task: the branch it started on, or one it moved to itself (Pigment compares the branch before and after each of the session's own git commands). A session that starts while another session open in the folder moved the branch there takes no task, and says so; `git switch <that branch>` in it says it's on that task too. Each session in its own worktree avoids the question altogether.
+
 ## Where the numbers live
 
 The first time Pigment runs in a project, it asks: **"Where should I keep the numbers?"**
