@@ -648,15 +648,19 @@ test('each view opens with its figure and name', { options: { role: 'manager' } 
   }
 })
 
-test('under the manager, one developer figure per person working now', { options: { role: 'manager' } }, async ($, on) => {
+test('under the manager, one developer figure per person working on the project, the manager too', { options: { role: 'manager' } }, async ($, on) => {
   const NOW = 50_000_000
   const M = 60_000
   expect(teamNow([
     { session: 'a', person: 'Ana', ticket: 'KAN-1', usd: 1, lastAt: NOW },
-    { session: 'r1', person: 'Rui', ticket: 'KAN-2', usd: 1, lastAt: NOW - 5 * M },
+    { session: 'r1', person: 'Rui', ticket: 'KAN-2', usd: 1, lastAt: NOW - 5 * M, model: 'claude-opus-5-5' },
     { session: 'r2', person: 'Rui', ticket: 'KAN-3', usd: 1, lastAt: NOW - M },
     { session: 'me', person: 'Olegário', ticket: 'KAN-9', usd: 1, lastAt: NOW },
-  ], 'me').map(d => `${d.person} ${d.ticket}`)).toEqual(['Ana KAN-1', 'Rui KAN-3'])
+    { session: 'me2', person: 'Olegário', ticket: NO_TICKET, usd: 1, lastAt: NOW },
+    { session: 'b', person: 'Bia', ticket: NO_TICKET, usd: 1, lastAt: NOW },
+  ]).map(d => `${d.person} ${d.tickets.join(',')} ${d.model ?? ''}`.trim())).toEqual([
+    'Ana KAN-1', `Bia ${NO_TICKET}`, 'Olegário KAN-9', 'Rui KAN-3,KAN-2 claude-opus-5-5',
+  ])
 
   const store = engine(on, 'develop', { usd: 0, percent: 10 }, new Map(), [], { now: NOW })
   store.set('migrated:/work/app', true)
@@ -675,6 +679,7 @@ test('under the manager, one developer figure per person working now', { options
     expect(await ui.find({ type: 'Text', text: /^Bia$/ })).toBeFalsy()  // stopped working a while ago
     expect(await ui.find({ type: 'Text', text: /^The team now$/ })).toBeTruthy()
     expect(await ui.find({ type: 'Text', text: /^Leo$/ })).toBeFalsy()  // closed the session
+    expect(await ui.find({ type: 'Text', text: /^KAN-2$/ })).toBeTruthy()
     await ui.unmount()
   }
 })

@@ -942,24 +942,24 @@ export const register: Register = (on, options) => {
       const title = s.name ? `${s.name} so far` : 'The last two weeks'
       const doing = inDevelopment(s.tasks, now, s.source === 'jira')
       const look = lookText(s.tasks, now)
-      // A small developer figure for each person working right now; they leave when they stop.
-      const team = teamNow(s.live, c.sessionId)
+      // A small developer figure for each person working on the project right now; they leave when they stop.
+      const team = teamNow(s.live)
       // Tasks in development I've heard nothing about: assigned work with no numbers.
       const silent = s.source === 'jira' ? silentNote(s.tasks, now) : null
       const teamCard = section([
         heading('The team now'),
         team.length === 0
-          ? <Text dimColor>Nobody else is working right now.</Text>
+          ? <Text dimColor>Nobody is working right now.</Text>
           : (
             <Box flexDirection="row" flexWrap="wrap" gap={2}>
               {team.map((d, i) => (
                 <Box flexDirection="row" gap={1} alignItems="center">
                   {e.surface === 'terminal'
                     ? (Raster ? <Raster key={`dev-${i}`} {...figureCells('developer')} /> : null)
-                    : (Svg ? <Svg source={figureSvg('developer', 2)} alt={`${d.person}, working on ${d.ticket}`} /> : null)}
+                    : (Svg ? <Svg source={figureSvg('developer', 2)} alt={`${d.person}, working on ${d.tickets.join(' and ')}`} /> : null)}
                   <Box flexDirection="column">
                     <Text weight="semibold">{d.person === 'me' ? 'You' : d.person}</Text>
-                    <Text dimColor mono size="caption">{d.ticket}</Text>
+                    <Text dimColor mono size="caption">{d.tickets.join(' · ')}</Text>
                     {d.model ? <Text dimColor size="caption">{modelName(d.model)}</Text> : null}
                   </Box>
                 </Box>

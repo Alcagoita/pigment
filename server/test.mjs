@@ -55,6 +55,11 @@ assert.equal(open.find(s => s.session === 's2').lastAt, T0 + 3)
 const later = await (await handle(req('GET', '/v1/live'), env, T0 + 13 * 3_600_000)).json()
 assert.equal(later.length, 0, 'sessions silent for 12 hours are left alone')
 
+// The same session carrying on after it closed (restarted to load an update) is open again.
+await handle(req('POST', '/v1/prompt', p('s1', 'Ana', 'KAN-77', 0)), env, T0 + 14 * 3_600_000)
+const reopened = await (await handle(req('GET', '/v1/live'), env, T0 + 14 * 3_600_000 + 60_000)).json()
+assert.deepEqual(reopened.map(s => s.session), ['s1'], 'activity after an end reopens the session')
+
 const k55 = tasks.find(t => t.ticket === 'KAN-55')
 assert.deepEqual(k55.models, { 'claude-opus-5-5': 4, 'claude-sonnet-5-5': 6 }, 'a negative cost counts as 0 and still names its model')
 assert.equal(live.find(s => s.session === 's1').model, 'claude-sonnet-5-5', 'a session shows its latest model')
