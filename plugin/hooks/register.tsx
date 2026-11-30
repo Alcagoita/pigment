@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
   activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, MIN_LOG_MS, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, modelName, modelsText, paneTitle, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
+  isLogStatus, jiraStarted, MIN_LOG_MS, logOfferMs, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, modelName, modelsText, paneTitle, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import { figureCells, figureSvg } from './figures'
 import type { BranchOwner, JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
@@ -145,6 +145,8 @@ async function jiraSearch($: EngineInterface, c: Ctx, link: JiraLink, jql: strin
 /** When this person's task reaches the logging status (Testing), offer to log their unlogged worked time. */
 async function checkLogOffer($: EngineInterface, c: Ctx, force = false) {
   const w = await read($, work)
+  // Only ever for the task this session is on now.
+  if (w.logOffer && w.logOffer.ticket !== w.ticket) await update($, work, x => ({ ...x, logOffer: undefined }))
   if (!w.isMeasured || !JIRA_KEY.test(w.ticket)) return
   const now = await $.clock.now()
   if (!force && now - c.lastStatusCheck < 5 * 60_000) return
@@ -160,8 +162,18 @@ async function checkLogOffer($: EngineInterface, c: Ctx, force = false) {
   const ready = isLogStatus(name, issue.fields?.status?.statusCategory?.key, c.o.logOnStatus || 'Testing')
   const worked = (await loadLedger($, c)).tasks[w.ticket]?.activeMs ?? 0
   const logged = Number((await $.store.get(`logged:${c.root}:${w.ticket}`)) ?? 0)
-  const ms = worked - logged
-  await update($, work, x => ({ ...x, logOffer: ready && ms >= MIN_LOG_MS ? { ticket: w.ticket, status: name, ms } : undefined }))
+  const declined = (await $.store.get(declinedKey(c, w.ticket))) as number | undefined
+  const ms = ready ? logOfferMs(worked, logged, declined) : undefined
+  await update($, work, x => ({ ...x, logOffer: ms !== undefined && x.ticket === w.ticket ? { ticket: w.ticket, status: name, ms } : undefined }))
+}
+
+function declinedKey(c: Ctx, ticket: string) { return `logDeclined:${c.root}:${ticket}` }
+
+/** "Not now": remembered with the time worked so far, so the same offer doesn't come back. */
+async function declineLog($: EngineInterface, c: Ctx, ticket: string) {
+  const worked = (await loadLedger($, c)).tasks[ticket]?.activeMs ?? 0
+  await $.store.set(declinedKey(c, ticket), worked)
+  await update($, work, x => ({ ...x, logOffer: undefined }))
 }
 
 async function logWork($: EngineInterface, c: Ctx, offer: { ticket: string; ms: number }) {
@@ -596,7 +608,7 @@ export const register: Register = (on, options) => {
       ...(prev.sessionId === c.sessionId ? {
         prompts: prev.prompts, sessionUsd: prev.sessionUsd, hasUnknownPrice: prev.hasUnknownPrice,
         contextPercent: prev.contextPercent, snoozed: prev.snoozedAt === undefined ? [] : prev.snoozed, snoozedAt: prev.snoozedAt, handoffPath: prev.handoffPath,
-        lastEndAt: prev.lastEndAt, logOffer: prev.logOffer,
+        lastEndAt: prev.lastEndAt, logOffer: prev.logOffer?.ticket === ticket ? prev.logOffer : undefined,
       } : {}),
       sessionId: c.sessionId,
       sessionUsd: prev.sessionId === c.sessionId ? prev.sessionUsd : startUsage?.cost?.usd ?? 0,
@@ -647,7 +659,7 @@ export const register: Register = (on, options) => {
       const at = await $.clock.now()
       const l = ticket === w.ticket ? null : await loadLedger($, c)
       await update($, work, x => ({
-        ...x, ticket, heldTicket: c.heldTicket, taskUsd: l ? l.tasks[ticket]?.usd ?? 0 : x.taskUsd, taskModels: l ? l.tasks[ticket]?.models : x.taskModels,
+        ...x, ticket, heldTicket: c.heldTicket, logOffer: x.logOffer?.ticket === ticket ? x.logOffer : undefined, taskUsd: l ? l.tasks[ticket]?.usd ?? 0 : x.taskUsd, taskModels: l ? l.tasks[ticket]?.models : x.taskModels,
         pendingUsd: now.cost?.usd ?? x.sessionUsd, pendingLabel: label, pendingAt: at,
       }))
     }
@@ -1071,7 +1083,7 @@ export const register: Register = (on, options) => {
           <Box flexDirection="row" gap={1}>
             <Button key="log-it" variant="primary" label={w.logOffer.isBusy ? 'Logging…' : 'Log it in Jira'}
               onPress={() => { const o = w.logOffer; return o && !o.isBusy ? logWork($, c, o) : undefined }} />
-            <Button key="log-later" label="Not now" onPress={() => update($, work, x => ({ ...x, logOffer: undefined }))} />
+            <Button key="log-later" label="Not now" onPress={() => { const o = w.logOffer; return o ? declineLog($, c, o.ticket) : undefined }} />
           </Box>,
         ], AMBER_SOFT)}
         {stack([
