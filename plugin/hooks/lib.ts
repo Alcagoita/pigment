@@ -32,7 +32,12 @@ export function quietFrom(sessions: LiveSession[], now: number): LiveSession[] {
     .sort((a, b) => a.lastAt - b.lastAt)
 }
 
-/** The ticket a branch belongs to: `KAN-55-invite-link` → `KAN-55`, `12-invite` → `#12`. */
+/** Quiet sessions worth a word: only while their task is still open. A task that's done needs no more work, whatever its session left behind. */
+export function openQuiet(quiet: LiveSession[], tasks: TaskCost[]): LiveSession[] {
+  const done = new Set(tasks.filter(t => t.stage === 'done' || t.doneAt !== undefined).map(t => t.ticket))
+  return quiet.filter(s => !done.has(s.ticket))
+}
+
 /** Which session moved a folder's branch, and to what: kept per folder, so a session starting there knows whose task it is. */
 export type BranchOwner = { ticket: string; session: string; at: number }
 

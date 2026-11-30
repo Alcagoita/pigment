@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, withPigment, REMINDER_COMMAND, shareRequest, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, withPigment, REMINDER_COMMAND, shareRequest, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
 import type { PromptCost } from '../types'
@@ -279,6 +279,13 @@ test('time per task is worked time; near and over its estimate; active time and 
   // Quiet: open and silent 45m+, but not forgotten for 12h; closed sessions never.
   const s = (id: string, lastAt: number, endedAt?: number) => ({ session: id, person: 'Ana', ticket: 'KAN-045', usd: 1, lastAt, endedAt })
   expect(quietFrom([s('a', now - 80 * M), s('b', now - 5 * M), s('c', now - 80 * M, now - 70 * M), s('d', now - 13 * H)], now).map(x => x.session)).toEqual(['a'])
+  // A quiet session on a task that's done in Jira is dropped; one on an open task stays.
+  const q = (session: string, ticket: string) => ({ session, person: 'me', ticket, usd: 0, lastAt: now - 80 * M })
+  expect(openQuiet([q('x', 'KAN-510'), q('y', 'KAN-511'), q('z', 'KAN-9')], [
+    { ticket: 'KAN-510', usd: 1, prompts: 1, lastAt: 0, stage: 'done' },
+    { ticket: 'KAN-511', usd: 1, prompts: 1, lastAt: 0, stage: 'doing' },
+    { ticket: 'KAN-9', usd: 1, prompts: 1, lastAt: 0, doneAt: 5 },
+  ]).map(x => x.session)).toEqual(['y'])
   expect(duration(45 * 60_000)).toBe('45m')
   expect(duration(2 * H + 10 * 60_000)).toBe('2h 10m')
   expect(duration(76 * H)).toBe('3d 4h')
