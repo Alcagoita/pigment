@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
   activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, openQuiet, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, MIN_LOG_MS, logOfferMs, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
+  isLogStatus, jiraStarted, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import { figureCells, figureSvg } from './figures'
 import type { BranchOwner, JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
@@ -66,6 +66,8 @@ type Ctx = {
   /** The folder the ticket was read in. */
   ticketRoot: string
   teamCheckedAt: number
+  /** The task this session last worked on, for the offer to log its time once the session is between tasks. */
+  lastTicket?: string
   /** The sprint refresh timer is running. */
   isRefreshing?: boolean
   /** With no ticket: the one another session in this folder holds. */
@@ -148,9 +150,10 @@ async function jiraSearch($: EngineInterface, c: Ctx, link: JiraLink, jql: strin
 /** When this person's task reaches the logging status (Testing), offer to log their unlogged worked time. */
 async function checkLogOffer($: EngineInterface, c: Ctx, force = false) {
   const w = await read($, work)
-  // Only ever for the task this session is on now.
-  if (w.logOffer && w.logOffer.ticket !== w.ticket) await update($, work, x => ({ ...x, logOffer: undefined }))
-  if (!w.isMeasured || !JIRA_KEY.test(w.ticket)) return
+  // For the task this session is on, or, between tasks, the last one it worked on: another task moves it on.
+  if (w.logOffer && !keepsOffer(w.logOffer.ticket, w.ticket)) await update($, work, x => ({ ...x, logOffer: undefined }))
+  const ticket = logTarget(w.ticket, c.lastTicket ?? w.logOffer?.ticket)
+  if (!w.isMeasured || !ticket || !JIRA_KEY.test(ticket)) return
   const now = await $.clock.now()
   if (!force && now - c.lastStatusCheck < 5 * 60_000) return
   c.lastStatusCheck = now
@@ -158,16 +161,16 @@ async function checkLogOffer($: EngineInterface, c: Ctx, force = false) {
   if (!link) return
   let issue: { fields?: { status?: { name?: string; statusCategory?: { key?: string } } } }
   try {
-    if (link.kind === 'rest') issue = (await getJson($, `${jiraBase(c)}/rest/api/3/issue/${w.ticket}?fields=status`, jiraAuth(c))) as typeof issue
-    else issue = ((await jiraSearch($, c, link, `key = ${w.ticket}`, ['status']))[0] ?? {}) as typeof issue
+    if (link.kind === 'rest') issue = (await getJson($, `${jiraBase(c)}/rest/api/3/issue/${ticket}?fields=status`, jiraAuth(c))) as typeof issue
+    else issue = ((await jiraSearch($, c, link, `key = ${ticket}`, ['status']))[0] ?? {}) as typeof issue
   } catch { return }
   const name = issue.fields?.status?.name ?? ''
   const ready = isLogStatus(name, issue.fields?.status?.statusCategory?.key, c.o.logOnStatus || 'Testing')
-  const worked = (await loadLedger($, c)).tasks[w.ticket]?.activeMs ?? 0
-  const logged = Number((await $.store.get(`logged:${c.root}:${w.ticket}`)) ?? 0)
-  const declined = (await $.store.get(declinedKey(c, w.ticket))) as number | undefined
+  const worked = (await loadLedger($, c)).tasks[ticket]?.activeMs ?? 0
+  const logged = Number((await $.store.get(`logged:${c.root}:${ticket}`)) ?? 0)
+  const declined = (await $.store.get(declinedKey(c, ticket))) as number | undefined
   const ms = ready ? logOfferMs(worked, logged, declined) : undefined
-  await update($, work, x => ({ ...x, logOffer: ms !== undefined && x.ticket === w.ticket ? { ticket: w.ticket, status: name, ms } : undefined }))
+  await update($, work, x => ({ ...x, logOffer: ms !== undefined && keepsOffer(ticket, x.ticket) ? { ticket, status: name, ms } : undefined }))
 }
 
 function declinedKey(c: Ctx, ticket: string) { return `logDeclined:${c.root}:${ticket}` }
@@ -469,6 +472,7 @@ function ownerKey(root: string) { return `branchOwner:${root}` }
 
 /** This session moved (or claimed) the folder's branch: its task now, and the folder remembers whose it is. */
 async function takeBranch($: EngineInterface, c: Ctx, root: string, ticket: string) {
+  if (c.ticket !== NO_TICKET) c.lastTicket = c.ticket
   c.ticket = ticket
   c.heldTicket = undefined
   c.ticketRoot = root
@@ -483,7 +487,7 @@ async function showMovedTask($: EngineInterface, c: Ctx) {
   const l = await loadLedger($, c)
   await update($, work, (x): Work => ({
     ...x, ticket: c.ticket, heldTicket: undefined, taskUsd: l.tasks[c.ticket]?.usd ?? 0, taskModels: l.tasks[c.ticket]?.models,
-    logOffer: x.logOffer?.ticket === c.ticket ? x.logOffer : undefined,
+    logOffer: keepsOffer(x.logOffer?.ticket, c.ticket) ? x.logOffer : undefined,
   }))
 }
 
@@ -705,7 +709,7 @@ export const register: Register = (on, options) => {
       ...(prev.sessionId === c.sessionId ? {
         prompts: prev.prompts, sessionUsd: prev.sessionUsd, hasUnknownPrice: prev.hasUnknownPrice,
         contextPercent: prev.contextPercent, snoozed: prev.snoozedAt === undefined ? [] : prev.snoozed, snoozedAt: prev.snoozedAt, handoffPath: prev.handoffPath,
-        lastEndAt: prev.lastEndAt, logOffer: prev.logOffer?.ticket === ticket ? prev.logOffer : undefined,
+        lastEndAt: prev.lastEndAt, logOffer: keepsOffer(prev.logOffer?.ticket, ticket) ? prev.logOffer : undefined,
       } : {}),
       sessionId: c.sessionId,
       sessionUsd: prev.sessionId === c.sessionId ? prev.sessionUsd : startUsage?.cost?.usd ?? 0,
@@ -773,7 +777,7 @@ export const register: Register = (on, options) => {
       const at = await $.clock.now()
       const l = ticket === w.ticket ? null : await loadLedger($, c)
       await update($, work, x => ({
-        ...x, ticket, heldTicket: c.heldTicket, logOffer: x.logOffer?.ticket === ticket ? x.logOffer : undefined, taskUsd: l ? l.tasks[ticket]?.usd ?? 0 : x.taskUsd, taskModels: l ? l.tasks[ticket]?.models : x.taskModels,
+        ...x, ticket, heldTicket: c.heldTicket, logOffer: keepsOffer(x.logOffer?.ticket, ticket) ? x.logOffer : undefined, taskUsd: l ? l.tasks[ticket]?.usd ?? 0 : x.taskUsd, taskModels: l ? l.tasks[ticket]?.models : x.taskModels,
         pendingUsd: now.cost?.usd ?? x.sessionUsd, pendingLabel: label, pendingAt: at,
       }))
     }

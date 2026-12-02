@@ -42,7 +42,7 @@ The default for new sessions is in `/config`, under Pigment (**View**). `/pigmen
 - **This task · KAN-55** — every session on that ticket together
 - **This session** — the running total, and how long the conversation has grown
 - **Earlier prompts** — newest first
-- **Log your time** — when your task reaches **Testing** in Jira (or Done), Pigment offers: *"KAN-55 is in Testing. Log the 5h 10m you worked on it in Jira?"* Press **Log it in Jira** and it adds a worklog; press **Not now** and nothing is sent. Only your own worked time, never logged twice. Uses your Jira connection (below); the status is a setting (**Log time at status**).
+- **Log your time** — when your task reaches **Testing** in Jira (or Done), Pigment offers: *"KAN-55 is in Testing. Log the 5h 10m you worked on it in Jira?"* Press **Log it in Jira** and it adds a worklog; press **Not now** and nothing is sent. Only your own worked time, never logged twice: review fixes after logging get their own offer for the extra time. The offer stays after you switch back to `develop`, until you start the next task, so time on a finished task can still be logged. Uses your Jira connection (below); the status is a setting (**Log time at status**).
 
 **The sprint** (manager)
 - **The team now** — under the manager's figure, a small developer figure for each person working right now, with their name and task. Someone who stops for ten minutes or closes the session leaves the row.
