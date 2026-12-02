@@ -747,6 +747,25 @@ test('a task in Testing: offer to log the worked time, then log it in Jira', {
   await ui.unmount()
 })
 
+test('a manager doing a task gets the offer to log the time too', {
+  options: { role: 'manager', jiraSite: 'team.atlassian.net', jiraEmail: 'ana@example.com', jiraToken: 't' },
+}, async ($, on) => {
+  const posts: string[] = []
+  const store = engine(on, 'KAN-55-invite', { usd: 0, percent: 10 }, new Map(), posts, {
+    now: Date.UTC(2026, 10, 20, 18),
+    fetch: url => (url.endsWith('/issue/KAN-55?fields=status') ? { fields: { status: { name: 'Testing', statusCategory: { key: 'indeterminate' } } } } : {}),
+  })
+  store.set('migrated:/work/app', true)
+  store.set('ledger:/work/app', { tasks: { 'KAN-55': { ticket: 'KAN-55', usd: 4, prompts: 10, lastAt: 0, activeMs: 40 * 60_000 } }, sessions: {} })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...pane('Pigment · app · The sprint'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^The team now$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^KAN-55 is in Testing$/ })).toBeTruthy()
+  await ui.press({ key: 'log-it' })
+  expect(posts.some(p => p.includes('/rest/api/3/issue/KAN-55/worklog '))).toBe(true)
+  await ui.unmount()
+})
+
 test('Not now is remembered; the offer is only for the task this session is on', {
   options: { jiraSite: 'team.atlassian.net', jiraEmail: 'ana@example.com', jiraToken: 't' },
 }, async ($, on) => {
