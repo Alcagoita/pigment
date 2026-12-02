@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
   activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, openQuiet, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
+  isLogStatus, jiraStarted, fillPercent, fillText, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import { figureCells, figureSvg } from './figures'
 import type { BranchOwner, JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
@@ -66,6 +66,8 @@ type Ctx = {
   /** The folder the ticket was read in. */
   ticketRoot: string
   teamCheckedAt: number
+  /** The token count this session compacts at (Claude Code's setting for its model); undefined when it doesn't. */
+  compactAt?: number
   /** The task this session last worked on, for the offer to log its time once the session is between tasks. */
   lastTicket?: string
   /** The sprint refresh timer is running. */
@@ -639,6 +641,13 @@ async function beat($: EngineInterface, c: Ctx, w: Work) {
   void send($, c, '/v1/heartbeat', s)
 }
 
+/** Where this session compacts, as Claude Code has it now: read again each turn, so /autocompact changes are followed. */
+async function readCompactAt($: EngineInterface, c: Ctx) {
+  const u = await $.session.usage({ breakdown: 'summary' }).catch(() => null)
+  const b = u?.context.breakdown
+  if (b) c.compactAt = b.isAutoCompactEnabled && b.autoCompactThreshold ? b.autoCompactThreshold : undefined
+}
+
 /** This session's own view, kept through a reload: set by /pigment manager or /pigment developer. */
 function viewKey(c: Ctx) { return `view:${c.sessionId}` }
 
@@ -697,6 +706,7 @@ export const register: Register = (on, options) => {
     let waiting = 0
     let hidden = false
     const startUsage = isMeasured ? await $.session.usage().catch(() => null) : null
+    if (isMeasured) await readCompactAt($, c)
     if (isMeasured) {
       await loadConfig($, c)
       await migrate($, c)
@@ -713,7 +723,7 @@ export const register: Register = (on, options) => {
       } : {}),
       sessionId: c.sessionId,
       sessionUsd: prev.sessionId === c.sessionId ? prev.sessionUsd : startUsage?.cost?.usd ?? 0,
-      contextPercent: prev.sessionId === c.sessionId ? prev.contextPercent : startUsage?.context.percent,
+      contextPercent: prev.sessionId === c.sessionId ? prev.contextPercent : (startUsage ? fillPercent(startUsage.context, c.compactAt) : undefined),
       isMeasured, folder: c.folder, role: c.role, ticket, heldTicket: c.heldTicket, taskUsd: l.tasks[ticket]?.usd ?? 0, taskModels: l.tasks[ticket]?.models,
       storage: c.status, serverUrl: c.server || undefined, waiting,
       storageCard: (c.status === 'unchosen' || c.status === 'cloud-needs-key') && !hidden ? 'ask' : 'hidden',
@@ -790,6 +800,7 @@ export const register: Register = (on, options) => {
     const w = await read($, work)
     if (!w.isMeasured || w.pendingLabel === undefined) return result
 
+    await readCompactAt($, c)
     const now = await $.session.usage()
     const total = now.cost?.usd ?? w.sessionUsd
     const u = e.usage
@@ -804,7 +815,7 @@ export const register: Register = (on, options) => {
       output: u?.output_tokens ?? 0,
       cacheRead: u?.cache_read_input_tokens ?? 0,
       cacheWrite: u?.cache_creation_input_tokens ?? 0,
-      contextPercent: now.context.percent,
+      contextPercent: fillPercent(now.context, c.compactAt),
       ...(u?.model ? { model: u.model } : {}),
     }
     const l = addPrompt(await loadLedger($, c), row, c.sessionId, c.person, total)
@@ -816,7 +827,7 @@ export const register: Register = (on, options) => {
     await update($, work, x => {
       const updated: Work = {
         ...x, sessionUsd: total, taskUsd: l.tasks[row.ticket]?.usd ?? x.taskUsd, taskModels: l.tasks[row.ticket]?.models,
-        hasUnknownPrice: now.cost?.hasUnknownPrice === true, contextPercent: now.context.percent,
+        hasUnknownPrice: now.cost?.hasUnknownPrice === true, contextPercent: fillPercent(now.context, c.compactAt),
         prompts: [...x.prompts, row].slice(-200), pendingUsd: undefined, pendingLabel: undefined,
         pendingAt: undefined, lastEndAt: endAt,
         waiting: left,
@@ -841,7 +852,7 @@ export const register: Register = (on, options) => {
         ...x,
         sessionUsd: e.cost?.usd ?? x.sessionUsd,
         hasUnknownPrice: e.cost?.hasUnknownPrice === true,
-        contextPercent: e.context.percent ?? x.contextPercent,
+        contextPercent: fillPercent(e.context, c.compactAt) ?? x.contextPercent,
       }))
       await beat($, c, await read($, work))
     }
@@ -887,7 +898,7 @@ export const register: Register = (on, options) => {
     const w0: Work = {
       ...stored,
       sessionUsd: live?.cost?.usd ?? stored.sessionUsd,
-      contextPercent: live?.context.percent ?? stored.contextPercent,
+      contextPercent: (live ? fillPercent(live.context, c.compactAt) : undefined) ?? stored.contextPercent,
       hasUnknownPrice: live?.cost?.hasUnknownPrice === true || stored.hasUnknownPrice,
     }
     const promptCount = Math.max(turns, stored.prompts.length)
@@ -1061,8 +1072,8 @@ export const register: Register = (on, options) => {
     const climbTimes = signals.includes('climbing') ? Math.round(climbRatio(w0.prompts)) : 0
     const sessionSection = (promptsNote: string) => w0.isMeasured ? section([
       figure('This session', usd(w0.sessionUsd)),
-      w0.contextPercent !== undefined ? bar(w0.contextPercent / 100, AMBER, `Conversation ${Math.round(w0.contextPercent)}% full`, 8) : null,
-      <Text dimColor size="footnote">{[w0.contextPercent !== undefined ? `Conversation ${Math.round(w0.contextPercent)}% full` : '', promptsNote].filter(Boolean).join(' · ')}</Text>,
+      w0.contextPercent !== undefined ? bar(w0.contextPercent / 100, AMBER, fillText(w0.contextPercent, c.compactAt), 8) : null,
+      <Text dimColor size="footnote">{[w0.contextPercent !== undefined ? fillText(w0.contextPercent, c.compactAt) : '', promptsNote].filter(Boolean).join(' · ')}</Text>,
       // Measured, not guessed: the last three prompts against the first three.
       climbTimes >= 2 ? <Text>Each prompt now costs about {climbTimes} times what it did at the start.</Text> : null,
       isCritical ? (
@@ -1078,7 +1089,7 @@ export const register: Register = (on, options) => {
         </Box>
       </Box>,
     ]) : null
-    const conversation = w0.contextPercent !== undefined ? `conversation ${Math.round(w0.contextPercent)}% full` : ''
+    const conversation = w0.contextPercent !== undefined ? fillText(w0.contextPercent, c.compactAt).replace(/^C/, 'c') : ''
     const footnotes = (lines: string[]) => (
       <Box flexDirection="column" gap={1}>{lines.map(l => <Text dimColor size="caption">{l}</Text>)}</Box>
     )
