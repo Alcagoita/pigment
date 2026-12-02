@@ -796,7 +796,7 @@ test('Not now is remembered; the offer is only for the task this session is on',
   await ui.unmount()
 })
 
-test('a reload on another task drops the offer for the old one', {
+test('between tasks the offer to log a finished task stays; starting another task moves it on', {
   options: { jiraSite: 'team.atlassian.net', jiraEmail: 'ana@example.com', jiraToken: 't' },
 }, async ($, on) => {
   const branch = { name: 'KAN-55-invite' }
@@ -804,15 +804,30 @@ test('a reload on another task drops the offer for the old one', {
     now: Date.UTC(2026, 10, 20, 18),
     fetch: url => (url.includes('/issue/KAN-55?fields=status') ? { fields: { status: { name: 'Done', statusCategory: { key: 'done' } } } } : { fields: { status: { name: 'In Development', statusCategory: { key: 'indeterminate' } } } }),
   })
+  let moveTo: string | undefined
+  on('tool.run', () => { if (moveTo) branch.name = moveTo; return { result: '' } as never })
   store.set('migrated:/work/app', true)
   store.set('ledger:/work/app', { tasks: { 'KAN-55': { ticket: 'KAN-55', usd: 4, prompts: 10, lastAt: 0, activeMs: 27 * 60_000 } }, sessions: {} })
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
-  branch.name = 'develop' // the session is on no ticket after the reload
-  store.delete('branchOwner:/work/app')
+  const offer = async () => {
+    const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+    const found = await ui.find({ type: 'Text', text: /^KAN-55 is in Done$/ })
+    await ui.unmount()
+    return found
+  }
+  expect(await offer()).toBeTruthy()
+  // Back to develop: no task now, so the finished one's time can still be logged.
+  moveTo = 'develop'
+  await $.tool.call({ tool: 'Bash', command: 'git switch develop' } as never)
+  await $.prompt.submit({ text: 'Between tasks' } as never)
+  expect(await offer()).toBeTruthy()
+  // A reload between tasks keeps it too.
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /KAN-55 is in Done/ })).toBeFalsy()
-  await ui.unmount()
+  expect(await offer()).toBeTruthy()
+  // The next task starts: the offer moves on.
+  moveTo = 'KAN-77-next'
+  await $.tool.call({ tool: 'Bash', command: 'git switch -c KAN-77-next' } as never)
+  expect(await offer()).toBeFalsy()
 })
 
 test('when the open sprint changes, the ended one gets its summary file', {

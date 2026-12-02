@@ -563,6 +563,20 @@ export function timeSpentText(seconds: number): string {
 export const MIN_LOG_MS = 5 * 60_000
 
 /**
+ * The task the offer to log time is about: the session's own task, or, while it has none (between tasks),
+ * the last one it worked on. Starting another task is what moves the offer on.
+ */
+export function logTarget(ticket: string, lastTicket: string | undefined): string | undefined {
+  if (ticket !== NO_TICKET) return ticket
+  return lastTicket
+}
+
+/** Whether an offer still belongs to the session: its own task, or any while it has none. */
+export function keepsOffer(offerTicket: string | undefined, ticket: string): boolean {
+  return offerTicket !== undefined && (offerTicket === ticket || ticket === NO_TICKET)
+}
+
+/**
  * How much to offer to log, or nothing. Time already logged is left out; after "Not now", the offer
  * comes back only once at least MIN_LOG_MS more was worked on the task than when it was declined.
  */
