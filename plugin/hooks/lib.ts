@@ -3,8 +3,22 @@ import type { Ledger, LiveSession, PersonCost, PersonTask, PromptCost, Signal, T
 
 export const NO_TICKET = 'No ticket'
 
-/** Context fill (percent of the window) from which answers tend to get less sharp. */
+/** Context fill (percent of the way to compaction, else of the window) from which answers tend to get less sharp. */
 export const LONG_PERCENT = 65
+
+/**
+ * How full the conversation is, as a percentage of where it stops: the session's own compaction point when
+ * Claude Code compacts it (its setting, e.g. 400K on a 1M model), else the model's window.
+ */
+export function fillPercent(context: { tokens?: number; percent?: number }, compactAt: number | undefined): number | undefined {
+  if (compactAt && compactAt > 0 && context.tokens !== undefined) return Math.round((context.tokens / compactAt) * 100)
+  return context.percent
+}
+
+/** The fill line: against compaction when the session compacts, else against the window. */
+export function fillText(percent: number, compactAt: number | undefined): string {
+  return compactAt ? `Conversation ${Math.round(percent)}% of the way to compacting` : `Conversation ${Math.round(percent)}% full`
+}
 /** Last three prompts cost at least this many times the first three. */
 export const CLIMB_RATIO = 2
 /** A prompt read at least this many input tokens with under this share from the cache. */

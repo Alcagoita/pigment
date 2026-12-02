@@ -42,7 +42,7 @@ test('task totals add up across sessions; the sprint lists its tickets', () => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type TestOn = Parameters<Extract<Parameters<typeof test>[1], (...args: any[]) => any>>[1]
 
-function engine(on: TestOn, branch: string | { name: string }, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; setup?: (argv: string[]) => { exitCode: number; stderr?: string }; git?: Record<string, { exitCode?: number; stdout: string }>; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
+function engine(on: TestOn, branch: string | { name: string }, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; setup?: (argv: string[]) => { exitCode: number; stderr?: string }; git?: Record<string, { exitCode?: number; stdout: string }>; context?: { tokens: number; window: number; compactAt?: number }; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
   const store = new Map<string, unknown>()
   on('env.get', (_, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? '/home/t' : undefined }))
   on('fs.exists', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.has(p) || [...files.keys()].some(k => k.startsWith(p + '/')) } })
@@ -65,8 +65,15 @@ function engine(on: TestOn, branch: string | { name: string }, cost: { usd: numb
   on('session.root', () => ({ value: '/work/app' }))
   on('session.id', () => ({ value: 'sess-1' }))
   on('session.turns', () => ({ value: opts.turns ?? 0 }))
-  on('session.usage', () => ({ value: { startedAt: 0, rateLimits: [], context: { window: 200_000, percent: cost.percent,
-    ...(opts.mcp ? { breakdown: { mcpTools: [{ name: `mcp__x__searchJiraIssuesUsingJql`, serverName: opts.mcp.server, tokens: 0, isLoaded: false }] } as never } : {}) }, cost: { usd: cost.usd } } }))
+  on('session.usage', () => ({ value: { startedAt: 0, rateLimits: [], context: {
+    window: opts.context?.window ?? 200_000,
+    percent: opts.context ? Math.round((opts.context.tokens / opts.context.window) * 100) : cost.percent,
+    ...(opts.context ? { tokens: opts.context.tokens } : {}),
+    ...(opts.mcp || opts.context ? { breakdown: {
+      mcpTools: opts.mcp ? [{ name: `mcp__x__searchJiraIssuesUsingJql`, serverName: opts.mcp.server, tokens: 0, isLoaded: false }] : [],
+      isAutoCompactEnabled: opts.context?.compactAt !== undefined,
+      ...(opts.context?.compactAt ? { autoCompactThreshold: opts.context.compactAt } : {}),
+    } as never } : {}) }, cost: { usd: cost.usd } } }))
   if (opts.mcp) {
     const m = opts.mcp
     on('mcp.call', (_, e) => {
@@ -690,6 +697,29 @@ test('a name from git settings when Your name is empty; it reads as You in the m
   expect(await ui.find({ type: 'Text', text: /^You$/ })).toBeTruthy()
   await ui.press({ key: 'key-copy' })
   expect(copied).toBe('k3y-0123456789abcdef')
+  await ui.unmount()
+})
+
+test('how full the conversation is, against where this session compacts', async ($, on) => {
+  // A 1M model that compacts at 400K: 280K in is 28% of the window, but 70% of the way to compacting.
+  engine(on, 'KAN-55-invite', { usd: 0.5, percent: 0 }, new Map(), [], { context: { tokens: 280_000, window: 1_000_000, compactAt: 400_000 } })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'Keep going' } as never)
+  await $.turn.complete(finish)
+  const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Conversation 70% of the way to compacting/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /grown long/ })).toBeTruthy() // 65% of the way: the suggestion comes before compaction
+  await ui.unmount()
+})
+
+test('with compaction off, fill is against the model\'s window as before', async ($, on) => {
+  engine(on, 'KAN-55-invite', { usd: 0.5, percent: 0 }, new Map(), [], { context: { tokens: 280_000, window: 1_000_000 } })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'Keep going' } as never)
+  await $.turn.complete(finish)
+  const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /Conversation 28% full/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /grown long/ })).toBeFalsy()
   await ui.unmount()
 })
 
