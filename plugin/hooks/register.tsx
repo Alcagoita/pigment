@@ -1080,6 +1080,17 @@ export const register: Register = (on, options) => {
     )
     const ESTIMATE = "An estimate at list price. On a plan, it's what it would cost, not what you pay."
 
+    // The offer to log worked time in Jira: for anyone doing a task, the manager included.
+    const logOfferCard = w0.logOffer && card([
+          <Text weight="semibold">{w0.logOffer.ticket} is in {w0.logOffer.status}</Text>,
+          <Text>Log the {duration(w0.logOffer.ms)} you worked on it in Jira?</Text>,
+          <Text dimColor size="footnote">Worked time is time in sessions; pauses over 15 minutes are left out.</Text>,
+          <Box flexDirection="row" gap={1}>
+            <Button key="log-it" variant="primary" label={w0.logOffer.isBusy ? 'Logging…' : 'Log it in Jira'}
+              onPress={() => { const o = w0.logOffer; return o && !o.isBusy ? logWork($, c, o) : undefined }} />
+            <Button key="log-later" label="Not now" onPress={() => { const o = w0.logOffer; return o ? declineLog($, c, o.ticket) : undefined }} />
+          </Box>,
+        ], AMBER_SOFT)
     // ── Manager: The sprint ──────────────────────────────────────────
     if (c.role === 'manager') {
       const isMe = (p: string) => p === 'me' || p === c.person
@@ -1145,6 +1156,7 @@ export const register: Register = (on, options) => {
           {divider}
           {storageCard}
           {teamFilesCard}
+          {logOfferCard}
           {stack([
             teamCard,
             <Box flexDirection="column" gap={1}>
@@ -1233,16 +1245,7 @@ export const register: Register = (on, options) => {
         {header}
         {divider}
         {storageCard}
-        {w.logOffer && card([
-          <Text weight="semibold">{w.logOffer.ticket} is in {w.logOffer.status}</Text>,
-          <Text>Log the {duration(w.logOffer.ms)} you worked on it in Jira?</Text>,
-          <Text dimColor size="footnote">Worked time is time in sessions; pauses over 15 minutes are left out.</Text>,
-          <Box flexDirection="row" gap={1}>
-            <Button key="log-it" variant="primary" label={w.logOffer.isBusy ? 'Logging…' : 'Log it in Jira'}
-              onPress={() => { const o = w.logOffer; return o && !o.isBusy ? logWork($, c, o) : undefined }} />
-            <Button key="log-later" label="Not now" onPress={() => { const o = w.logOffer; return o ? declineLog($, c, o.ticket) : undefined }} />
-          </Box>,
-        ], AMBER_SOFT)}
+        {logOfferCard}
         {stack([
           figure('This prompt', last ? usd(last.usd) : '—', last ? [last.model ? modelName(last.model) : '', `${tokens(last.output)} written · ${tokens(last.cacheRead)} read from memory`].filter(Boolean).join(' · ') : null),
           figure(`This task · ${w.ticket}`, usd(w.taskUsd), w.ticket === NO_TICKET
