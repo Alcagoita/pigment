@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Sprint report</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1b1a18);--soft:light-dark(#f5f4f1,#262421);--ink:light-dark(#1a1a18,#f6f5f2);--mute:light-dark(#66635c,#a8a49b);--line:light-dark(#dddad3,#3a3733);
+--on:light-dark(#cf5f38,#e07a55);--out:light-dark(#2f5590,#6a93d8)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
+.page{max-width:1080px;margin:auto;padding:clamp(24px,4vw,48px) max(5vw,16px) 56px}
+h1{font-size:clamp(34px,5.6vw,58px);line-height:1.04;letter-spacing:-.03em;font-weight:600;margin:clamp(28px,5vw,56px) 0 14px;text-wrap:balance}
+h2{font-size:22px;line-height:1.25;letter-spacing:-.01em;font-weight:600;margin:0 0 4px}
+p{margin:0}.mute{color:var(--mute)}.small{font-size:14px}b{font-weight:600}
+section{margin-top:clamp(44px,5.5vw,68px)}
+button,input{font:inherit;color:inherit}button{background:none;border:0;padding:0;text-align:start;cursor:pointer}
+:focus-visible{outline:2px solid var(--out);outline-offset:2px;border-radius:4px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px 24px;flex-wrap:wrap}.acts{display:flex;gap:4px 20px;flex-wrap:wrap}
+.acts button,.link{font-size:14px;min-height:44px;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:4px}.acts button:hover,.link:hover{text-decoration-color:currentColor}
+.mark{display:block;width:190px;height:14px;margin-bottom:22px;color:var(--on)}
+/* tasks and outside them: straight edges, so the lengths can be read */
+.split{display:flex;gap:2px;height:44px;margin-top:36px}.split i{display:block}.split i:last-child{border-radius:0 4px 4px 0}
+.parts{display:flex;gap:2px;margin-top:14px}.parts>div{padding-right:20px}.parts b{display:block;font-size:26px;line-height:1.2;letter-spacing:-.015em}.parts span{display:block;font-size:14px;color:var(--mute)}
+.dot{display:inline-block!important;width:11px;height:11px;border-radius:2px;margin-right:8px}
+.lines>*{display:flex;justify-content:space-between;gap:24px;width:100%;padding:13px 0;border-top:1px solid var(--line);min-height:48px;align-items:center}.lines b{flex:none}.lines>:last-child{border-bottom:1px solid var(--line)}
+button.l:hover,.row:hover{background:var(--soft)}.lines .go{color:var(--mute);flex:none}
+.vs{display:grid;grid-template-columns:104px minmax(0,1fr) 84px 76px 88px;gap:4px 20px;align-items:center;padding:13px 0;border-top:1px solid var(--line)}.vs>:nth-child(n+3){text-align:end}.vs span{display:block;font-size:13px;color:var(--mute)}
+.sb{display:flex;gap:2px;height:20px}.sb i{display:block}.sb i:last-child{border-radius:0 4px 4px 0}
+.head{display:flex;justify-content:space-between;align-items:end;gap:12px 24px;flex-wrap:wrap;margin-bottom:14px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px}.seg button{padding:0 16px;min-height:44px;font-size:14px}.seg [aria-pressed=true]{font-weight:600;box-shadow:inset 0 -2px var(--ink)}
+.groups{display:flex;flex-wrap:wrap;gap:0 28px;margin-bottom:10px}.groups button{min-height:44px;font-size:15px}.groups [aria-pressed=true]{font-weight:600;box-shadow:inset 0 -2px var(--ink)}.groups span{color:var(--mute)}
+input{width:100%;border:0;border-bottom:1px solid var(--line);background:none;min-height:44px;border-radius:0;padding:0}input:focus-visible{outline:0;border-color:var(--ink)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 120px 80px;gap:20px;align-items:center;width:100%;padding:11px 0;border-bottom:1px solid var(--line);min-height:48px}.row .m{height:8px;border-radius:0 3px 3px 0;background:var(--on);display:block}.row .v{text-align:end}
+.id{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mute);margin-right:10px}.tag{font-size:13px;color:var(--mute);margin-left:8px}
+.more{padding:14px 0 18px;border-bottom:1px solid var(--line)}.dg{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px 24px}.dg b{display:block}.dg span{font-size:13px;color:var(--mute)}
+.days{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;height:190px;border-bottom:1px solid var(--line);margin-top:18px}
+.days button{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px;height:100%}.days button:hover,.days [aria-pressed=true]{background:var(--soft)}.days s{display:block;width:min(24px,72%)}.days s:first-of-type{border-radius:4px 4px 0 0}.days em{font-style:normal;font-size:13px;margin-bottom:3px}
+.dl{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;text-align:center;font-size:13px;color:var(--mute);margin-top:6px}
+#flt{position:sticky;top:0;z-index:3;background:var(--ink);color:var(--bg);margin-inline:-14px;padding:0 14px;border-radius:8px;display:flex;gap:4px 18px;align-items:center;flex-wrap:wrap;font-size:14px;min-height:44px}#flt[hidden]{display:none}#flt button{min-height:44px;text-decoration:underline;text-underline-offset:4px}#flt span{margin-right:auto}
+.how p{max-width:74ch;margin-bottom:6px;font-size:14px;color:var(--mute)}
+.by{display:flex;gap:12px;align-items:center;margin-top:36px;font-size:14px;color:var(--mute)}.by svg{width:36px}
+a{color:inherit;text-underline-offset:3px}
+@media(max-width:680px){.vs{grid-template-columns:1fr 1fr 1fr}.vs>:first-child,.vs .sb{grid-column:1/-1}.vs>:nth-child(n+3){text-align:start}.row{grid-template-columns:minmax(0,1fr) 72px}.row .m{display:none}.days em{font-size:11px}.parts{flex-direction:column;gap:16px}.parts>div{width:auto!important}}
+@media print{.acts,.seg,.no{display:none!important}:root{color-scheme:light}#flt{position:static;background:none;color:#000;border:1px solid #000}#flt button{display:none}section{break-inside:avoid}#tasks{break-inside:auto}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+</style>
+</head>
+<body><div class="page">
+<div class="top"><p id="when"></p><div class="acts"><button id="copy">Copy the summary</button><button id="csv">Download CSV</button><button id="print">Print or save PDF</button></div></div>
+<h1 id="head"></h1>
+<svg class="mark" viewBox="0 0 190 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 8.5C22 4 41 3.6 63 5.2c25 1.800 48 2.900 74 .7 18-1.500 34-3.300 49-1.700 3 .4 2.500 2.200.2 2.700-14 2.800-29 3.500-46 4.300-27 1.300-52 .2-78-.4C41 10.300 23 10.400 5 12c-3.600.3-6-2.500-3-3.500z" fill="currentColor"/></svg>
+<p id="sub"></p><p class="mute">Estimated at list price; a subscription bill will differ.</p>
+<div class="split" id="split"></div><div class="parts" id="parts"></div>
+<section id="openS"><h2 id="openH"></h2><div class="lines" id="open" style="margin-top:12px"></div></section>
+<section id="lookS"><h2>Worth a look</h2><div class="lines" id="look" style="margin-top:12px"></div></section>
+<section id="vsS"><h2 id="vsH"></h2><p class="small mute" id="vsP" style="margin-bottom:12px"></p><div id="vs"></div></section>
+<section id="tasks"><div class="head"><h2>Tasks</h2><div class="seg" role="group" aria-label="Show tasks by"><button data-m="usd" data-f="m1">Cost</button><button data-m="ms" data-f="m2">Time</button></div></div>
+<div class="groups" id="groups"></div><input id="q" class="no" type="search" placeholder="Find a task" aria-label="Find a task"><div id="flt" role="status" hidden></div><div id="list"></div><div id="rest"></div></section>
+<section><h2>Day by day</h2><p class="small mute">Press a day to see its tasks.</p><div class="days" id="days"></div><div class="dl" id="dl"></div></section>
+<section class="how"><h2 style="margin-bottom:10px">How it's counted</h2><div id="how"></div><div class="by"><span id="fig" style="display:flex"></span>Counted by Pigment</div></section>
+</div>
+<script type="application/json" id="data">/*DATA*/</script>
+<script>{
+const D=JSON.parse(document.getElementById('data').textContent),$=i=>document.getElementById(i),NONE='No ticket',isS=D.kind==='sprint'
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const R=D.rows.map(([day,key,model,usd,n,ms,tok,re])=>({day,key,model,usd,n,ms,tok,re})),sum=(rs,k)=>rs.reduce((a,r)=>a+r[k],0)
+const usd=n=>n>0&&n<.01?'<$0.01':'$'+n.toFixed(2).replace(/\B(?=(\d{3})+\.)/g,','),dur=ms=>{const m=Math.round(ms/6e4),h=m/60|0;return h?h+'h'+(m%60?' '+m%60+'m':''):m+'m'}
+const big=n=>n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?Math.round(n/1e3)+'k':''+n,pl=(n,w)=>n+' '+w+(n===1?'':'s'),pc=(a,b)=>b?Math.round(a/b*100):0
+const dt=d=>{const[y,m,x]=d.split('-');return new Date(y,m-1,x)},day=(d,o)=>dt(d).toLocaleDateString('en-GB',o),dm={day:'numeric',month:'long'}
+const mname=id=>{const m=/(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?=$|[-@\[])/i.exec(id);return m?m[1][0].toUpperCase()+m[1].slice(1)+' '+m[2]+(m[3]?'.'+m[3]:''):id}
+const models=rs=>{const o={};for(const r of rs)if(r.model)o[mname(r.model)]=(o[mname(r.model)]||0)+r.usd;const e=Object.entries(o).sort((a,b)=>b[1]-a[1]),t=sum(rs,'usd');let left=100;return e.length>1?e.map(([m,v],i)=>{const q=i===e.length-1?left:pc(v,t);left-=q;return m+' '+q+'%'}).join(', '):e[0]?e[0][0]:''}
+// ── Tasks of this report, and what went outside them ──
+const own=new Set(D.tasks.map(t=>t.key)),T=D.tasks.map(t=>({...t,rs:R.filter(r=>r.key===t.key)})),onR=R.filter(r=>own.has(r.key)),outR=R.filter(r=>!own.has(r.key))
+const c2=n=>Math.round(n*100)/100,on=c2(sum(onR,'usd')),out=c2(sum(outR,'usd')),all=c2(on+out),done=T.filter(t=>t.isDone),left=T.filter(t=>!t.isDone),other=outR.filter(r=>r.key!==NONE),none=outR.filter(r=>r.key===NONE)
+const pre=t=>(/^([^:]{2,24}):\s/.exec(t.title)||[])[1],cnt={};for(const t of T){const p=pre(t);if(p)cnt[p]=(cnt[p]||0)+1}
+for(const t of T)t.g=cnt[pre(t)]>1?pre(t)+':':''
+const gs=[...new Set(T.map(t=>t.g))].filter(Boolean).map(g=>[g,sum(T.filter(t=>t.g===g).flatMap(t=>t.rs),'usd')]).sort((a,b)=>b[1]-a[1])
+const S={m:'usd',g:null,bin:null,keys:null,why:'',q:'',open:null,all:false}
+// ── The statement ──
+document.title=D.project+' '+D.name
+$('when').innerHTML=`<b>${esc(D.project)}</b> · ${esc(isS?`${day(D.from,dm)} to ${day(D.to,{...dm,year:'numeric'})}`:D.name)}${D.isOpen?', so far':''}`
+$('head').textContent=`${isS?D.name:D.name.split(' ')[0]} ${D.isOpen?'has cost':'cost'} ${usd(all)} in AI${D.isOpen?' so far':''}`
+$('sub').textContent=(isS?`${done.length} of ${pl(T.length,'task')} ${done.length===1?'is':'are'} done${D.isOpen?' so far':' by the close'}. `.replace(/(is|are) done by/,(m,a)=>(a==='is'?'was':'were')+' done by'):`${pl(done.length,'task')} finished in ${D.name.split(' ')[0]}. ${left.filter(t=>t.since).length} ${left.filter(t=>t.since).length===1?'is':'are'} in development now. `)+`${dur(sum(R,'ms'))} in Claude Code sessions.`
+const seg=(a,b,h)=>`<i style="width:${h*a}%;background:var(--on)"></i>${b>0?`<i style="width:${h*b}%;background:var(--out)"></i>`:''}`
+$('split').innerHTML=all?seg(on/all,out/all,100):'';const pw=Math.max(34,Math.min(66,pc(on,all)))
+const keysOf=rs=>[...new Set(rs.map(r=>r.key))],onName=isS?"The sprint's tasks":'On tasks'
+$('parts').innerHTML=`<div style="width:${out?pw:100}%"><span><i class="dot" style="background:var(--on)"></i>${onName}</span><b>${usd(on)}</b><span>${pc(on,all)}% of the cost</span></div>`+(out?`<div style="width:${100-pw}%"><span><i class="dot" style="background:var(--out)"></i>${isS?'Outside them':'No ticket'}</span><b>${usd(out)}</b><span>${100-pc(on,all)}% of the cost</span>${other.length?`<span>Tasks not in this sprint ${usd(sum(other,'usd'))}, no ticket ${usd(sum(none,'usd'))}</span>`:isS?'<span>Work with no ticket</span>':''}</div>`:'')
+// ── Not finished ──
+const L=left.filter(t=>isS||t.since).sort((a,b)=>isS?sum(b.rs,'usd')-sum(a.rs,'usd'):a.since<b.since?-1:1),ago=d=>Math.max(0,Math.round((dt(D.isOpen?D.to:new Date().toLocaleDateString('sv')) - dt(d))/864e5))
+$('openS').hidden=!L.length;$('openH').textContent=isS?(D.isOpen?'Not finished yet':'Not finished at the close'):'In development now'
+$('open').innerHTML=L.map(t=>`<button class="l" data-k="${esc(t.key)}" data-f="o${esc(t.key)}"><span><span class="id">${esc(t.key)}</span>${esc(t.title)}</span><b>${isS?usd(sum(t.rs,'usd')):(ago(t.since)?pl(ago(t.since),'day'):'since today')}</b></button>`).join('')
+// ── Worth a look: what the numbers say, never why ──
+const W=[],withN=T.filter(t=>t.rs.length),by=withN.map(t=>[t,sum(t.rs,'usd')]).sort((a,b)=>b[1]-a[1]),dd={};for(const r of outR)dd[r.day]=(dd[r.day]||0)+r.usd
+const od=Object.entries(dd).sort((a,b)=>b[1]-a[1])[0]
+if(od&&out/all>=.1&&od[1]/out>=.4&&new Set(R.map(r=>r.day)).size>2)W.push([`On ${day(od[0],dm)}, ${usd(od[1])} went to work ${isS?"outside the sprint's tasks":'with no ticket'}.`,()=>{S.bin=[od[0]];S.why=''}])
+if(by[0])W.push([`${by[0][0].key} cost the most: ${usd(by[0][1])}.`,()=>{S.keys=[by[0][0].key];S.why=by[0][0].key;S.open=by[0][0].key}])
+if(by.length>=10){const k=by.slice(0,5),q=pc(k.reduce((a,x)=>a+x[1],0),on);if(q>=40)W.push([`Five tasks took ${q>=45&&q<=55?'about half':q+'%'} of the task spend.`,()=>{S.keys=k.map(x=>x[0].key);S.why='The five costliest tasks'}])}
+const blank=done.filter(t=>!t.rs.length);if(blank.length)W.push([`${pl(blank.length,'finished task')} ${blank.length===1?'has':'have'} nothing counted.`,()=>{S.keys=blank.map(t=>t.key);S.why='Finished, nothing counted'}])
+if(!isS&&L[0]&&ago(L[0].since)>14)W.unshift([`${L[0].key} entered development on ${day(L[0].since,dm)} and is still open.`,()=>{S.keys=[L[0].key];S.why=L[0].key;S.open=L[0].key}])
+const per=x=>x[1]/sum(x[0].rs,'n'),med=by.map(per).sort((a,b)=>a-b)[by.length>>1]||0,dear=by.filter(x=>per(x)>=3*med&&x[1]>=2);if(dear.length&&W.length<4)W.push([`${pl(dear.length,'task')} averaged over 3 times the typical cost per prompt. I can't see why; the people who did ${dear.length===1?'it':'them'} can.`,()=>{S.keys=dear.map(x=>x[0].key);S.why='Higher cost per prompt'}])
+W.length=Math.min(W.length,4);$('look').innerHTML=W.map((w,i)=>`<button class="l" data-w="${i}" data-f="w${i}"><span>${esc(w[0])}</span><span class="go" aria-hidden="true">→</span></button>`).join('')||'<p class="mute">Nothing stands out to me.</p>'
+// ── Against earlier ones ──
+const H=D.history,hm=Math.max(...H.map(h=>h.usd),1e-9);$('vsS').hidden=H.length<2;$('vsH').textContent=isS?'Sprint by sprint':'Month by month'
+$('vsP').innerHTML=`<i class="dot" style="background:var(--on)"></i>${onName}&ensp;&ensp;<i class="dot" style="background:var(--out)"></i>${isS?'Outside them':'No ticket'}`
+$('vs').innerHTML=H.map(h=>`<div class="vs"><div><b>${esc(h.name)}</b><span>${isS?pl(Math.round(h.days*10)/10,'day'):''}${h.isOpen?' so far':''}</span></div><div class="sb">${seg(h.on/hm,(h.usd-h.on)/hm,100)}</div><div><b>${usd(h.usd)}</b><span>cost</span></div><div><b>${100-pc(h.on,h.usd)}%</b><span>${isS?'outside':'no ticket'}</span></div>${h.tasks!==undefined?`<div><b>${h.done} of ${h.tasks}</b><span>done</span></div>`:'<div></div>'}</div>`).join('')
+// ── Days: weeks once there are more than 16 ──
+const bins=[];{const E=dt(D.to),d=dt(D.from),span=Math.round((E-d)/864e5)+1,w=span>16?7:1;while(d<=E){const b=[];for(let i=0;i<w&&d<=E;i++){b.push(d.toLocaleDateString('sv'));d.setDate(d.getDate()+1)}bins.push(b)}}
+const bn=b=>b.length===1?day(b[0],{weekday:'long',...dm}):`${day(b[0],{day:'numeric',month:'short'})} to ${day(b[b.length-1],{day:'numeric',month:'short'})}`
+$('how').innerHTML=['Cost is an estimate at list price, from what Claude Code reports for each prompt.',isS?"Each prompt counts on the day it was sent, so this report doesn't change once the sprint is closed. Work on a task after the close counts in the next sprint. The hours between two sprints, when it's under a day, count in the next one.":'Each prompt counts on the day it was sent. A finished task\'s own cost also includes earlier months, when there were any.',isS?'Done means Jira had the task done before the close.':'Finished means the task entered a done status in Jira that month.','Session time is each prompt plus the reading and thinking between prompts. Pauses over 15 minutes are left out.',"I can't tell what the work outside tasks was for, or what any of it was worth."].map(x=>`<p>${x}</p>`).join('')
+// ── What changes as you press ──
+const f=n=>S.m==='usd'?usd(n):dur(n),hit=r=>!S.bin||S.bin.includes(r.day)
+function draw(){
+ const keep=document.activeElement&&document.activeElement.dataset?document.activeElement.dataset.f:null
+ for(const b of document.querySelectorAll('[data-m]'))b.setAttribute('aria-pressed',b.dataset.m===S.m)
+ $('groups').innerHTML=gs.length?[['','All',on],...gs.map(([g,v])=>[g,g,v]),...(T.some(t=>!t.g)?[['-','Other tasks',on-gs.reduce((a,x)=>a+x[1],0)]]:[])].map(([k,l,v])=>`<button data-g="${esc(k)}" data-f="g${esc(k)}" aria-pressed="${(S.g||'')===k}">${esc(l)} <span>${usd(Math.max(0,v))}</span></button>`).join(''):''
+ const q=S.q.toLowerCase(),list=T.filter(t=>(!S.g||(S.g==='-'?!t.g:t.g===S.g))&&(!S.keys||S.keys.includes(t.key))&&(!q||(t.key+' '+t.title).toLowerCase().includes(q))).map(t=>({...t,v:t.rs.filter(hit)})).filter(t=>!S.bin||t.v.length).sort((a,b)=>sum(b.v,S.m)-sum(a.v,S.m))
+ const quiet=S.keys||q?[]:list.filter(t=>!t.v.length),shown=list.filter(t=>!quiet.includes(t)),cut=S.all||S.keys||q||S.bin?shown:shown.slice(0,8),mx=Math.max(...shown.map(t=>sum(t.v,S.m)),1e-9)
+ $('list').innerHTML=cut.map(t=>{const o=S.open===t.key,n=sum(t.v,'n'),u=sum(t.v,'usd'),tk=sum(t.v,'tok')
+  return `<button class="row" data-k="${esc(t.key)}" data-f="t${esc(t.key)}" aria-expanded="${o}"><span><span class="id">${esc(t.key)}</span>${esc(t.title)}${t.isCarried?'<span class="tag">carried in</span>':''}${t.isDone||!(isS||t.since)?'':`<span class="tag">${isS?'not finished':'open'}</span>`}</span><i class="m" style="width:${sum(t.v,S.m)/mx*100}%"></i><span class="v">${n?f(sum(t.v,S.m)):'nothing'}</span></button>`
+  +(o?`<div class="more"><div class="dg">${[[usd(u),'cost'],[dur(sum(t.v,'ms')),'in sessions'],[pl(n,'prompt'),n?usd(u/n)+' each':''],[big(tk),`tokens, ${pc(sum(t.v,'re'),tk)}% reused`],[models(t.v)||'none','by cost'],...(t.before?[[usd(t.before),'in earlier sprints']]:[]),...(t.total&&t.total-u>.01?[[usd(t.total),'counted so far, all months']]:[])].map(([b,l])=>`<div><b>${esc(b)}</b><span>${esc(l)}</span></div>`).join('')}</div>${D.jira?`<p class="small" style="margin-top:14px"><a href="${esc(D.jira+encodeURIComponent(t.key))}" target="_blank" rel="noopener noreferrer">Open ${esc(t.key)} in Jira</a></p>`:''}</div>`:'')}).join('')||'<p class="mute" style="padding:14px 0">No task matches.</p>'
+ const sh=outR.filter(hit),oth=sh.filter(r=>r.key!==NONE),nt=sh.filter(r=>r.key===NONE),blk=S.g||S.keys||q?[]:[...(oth.length?[[`Tasks not in this sprint: ${keysOf(oth).join(', ')}`,oth]]:[]),...(nt.length?[['No ticket',nt]]:[])]
+ $('rest').innerHTML=(cut.length<shown.length?`<button class="link" data-all data-f="all">Show all ${shown.length}</button>`:'')+(quiet.length?`<p class="mute small" style="padding:12px 0">${isS?'Nothing counted on':'Nothing counted this month on'}: ${quiet.map(t=>esc(t.key)).join(', ')}</p>`:'')+(blk.length?`<div class="lines" style="margin-top:18px">${blk.map(([l,rs])=>`<div><span><i class="dot" style="background:var(--out)"></i>${esc(l)}</span><b>${f(sum(rs,S.m))}</b></div>`).join('')}</div>`:'')
+ const act=[S.bin&&bn(S.bin),S.g&&(S.g==='-'?'Other tasks':S.g),S.keys&&S.why,q&&`"${S.q}"`].filter(Boolean),vis=[...list.flatMap(t=>t.v),...(blk.length?sh:[])]
+ $('flt').hidden=!act.length;$('flt').innerHTML=act.length?`<span>${esc(act.join(' · '))} · ${pl(list.length,'task')} · ${usd(sum(vis,'usd'))}</span><button data-clear data-f="clear">Show everything</button>`:''
+ const V=bins.map(b=>[sum(onR.filter(r=>b.includes(r.day)),'usd'),sum(outR.filter(r=>b.includes(r.day)),'usd')]),vm=Math.max(...V.map(v=>v[0]+v[1]),1e-9)
+ $('days').innerHTML=bins.map((b,i)=>{const[a,o]=V[i],t=a+o;return `<button data-b="${i}" data-f="b${i}" aria-pressed="${!!S.bin&&S.bin[0]===b[0]}" aria-label="${esc(bn(b))}: ${usd(a)} on tasks, ${usd(o)} outside" title="${esc(bn(b))}\n${usd(a)} on tasks\n${usd(o)} outside"><em>${t?'$'+Math.round(t):''}</em>${o?`<s style="height:${o/vm*82}%;background:var(--out)"></s>`:''}${a?`<s style="height:${a/vm*82}%;background:var(--on)"></s>`:''}</button>`}).join('')
+ $('dl').innerHTML=bins.map(b=>`<span>${b.length===1?day(b[0],{weekday:'short'})+'<br>'+day(b[0],{day:'numeric'}):day(b[0],{day:'numeric',month:'short'})}</span>`).join('')
+ if(keep){const e=document.querySelector(`[data-f="${CSS.escape(keep)}"]`);if(e)e.focus({preventScroll:true})}
+}
+const go=()=>$('tasks').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'}),clear=()=>Object.assign(S,{g:null,bin:null,keys:null,why:'',q:'',open:null})&&($('q').value='')
+document.addEventListener('click',e=>{const h=s=>e.target.closest(s);let b
+ if(b=h('[data-m]')){S.m=b.dataset.m;draw()}
+ else if(b=h('[data-g]')){S.g=b.dataset.g||null;S.keys=null;draw()}
+ else if(b=h('[data-w]')){const w=W[b.dataset.w];clear();w[1]();draw();go()}
+ else if(b=h('[data-b]')){const x=bins[b.dataset.b],same=S.bin&&S.bin[0]===x[0];clear();S.bin=same?null:x;draw();if(!same)go()}
+ else if(h('[data-clear]')){clear();draw();$('q').focus({preventScroll:true})}
+ else if(h('[data-all]')){S.all=true;draw()}
+ else if(b=h('#open [data-k]')){const k=b.dataset.k;clear();S.keys=[k];S.why=k;S.open=k;draw();go()}
+ else if(b=h('.row')){S.open=S.open===b.dataset.k?null:b.dataset.k;draw()}})
+$('q').addEventListener('input',e=>{S.q=e.target.value;draw()})
+const say=(b,t)=>{const o=b.textContent;b.textContent=t;setTimeout(()=>b.textContent=o,1800)}
+$('copy').onclick=async e=>{const b=e.currentTarget,t=[`${D.project}: ${$('head').textContent}.`,$('sub').textContent,'Estimated at list price; a subscription bill will differ.','',`${onName}: ${usd(on)} (${pc(on,all)}%)`,`${isS?'Outside them':'No ticket'}: ${usd(out)} (${100-pc(on,all)}%)`,...(L.length?['',$('openH').textContent+':',...L.map(t=>`- ${t.key} ${t.title}`)]:[]),...(W.length?['','Worth a look:',...W.map(w=>'- '+w[0])]:[])].join('\n');try{await navigator.clipboard.writeText(t);say(b,'Copied')}catch{say(b,"I couldn't copy it")}}
+$('csv').onclick=()=>{const c=v=>{v=String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'},line=(k,t,s,rs)=>[k,t,s,sum(rs,'usd').toFixed(2),Math.round(sum(rs,'ms')/6e4),sum(rs,'n'),models(rs)],x=[['Task','Title','State','Cost (USD, list price)','Session minutes','Prompts','Models'],...T.map(t=>line(t.key,t.title,t.isDone?'done':isS?'not finished':t.since?'open':'',t.rs)),...keysOf(outR).map(k=>line(k,'',isS?'outside the sprint\'s tasks':'no ticket',outR.filter(r=>r.key===k)))].map(r=>r.map(c).join(',')).join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+x],{type:'text/csv'}));a.download=(D.project+'-'+D.name).toLowerCase().replace(/\W+/g,'-')+'.csv';a.click()}
+$('print').onclick=()=>print()
+const G=['......LLLLLL......','......HHHHHH......','......GGGGGG......','...HHHHHHHHHHHH...','....OOOOOOOOOO....','....OOOOOOOOOO....','....OOOOOOBBBO....','..OOOOKKOOBKBOOO..','..OOOOOOOOBBBOOO..','....OOOOOOOOOB....','....OOOOOOOOOOB...','....DDDDDDDDDD.B..','.....O.O..O.O.....','.....O.O..O.O.....'],C={O:'#d97757',D:'#b5603f',K:'#1a1a18',H:'#3b3936',L:'#5a5651',G:'#8b7d6b',B:'#5b7fd4'}
+$('fig').innerHTML='<svg viewBox="2 0 14 14" aria-hidden="true" shape-rendering="crispEdges">'+G.map((r,y)=>[...r].map((c,x)=>C[c]?`<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${C[c]}"/>`:'').join('')).join('')+'</svg>'
+draw()
+}</script>
+</body></html>

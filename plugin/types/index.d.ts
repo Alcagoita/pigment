@@ -81,6 +81,8 @@ export type PersonCost = {
   cacheRead: number
   /** Cost by model. */
   models: Record<string, number>
+  /** Of their tasks, how many were done; absent when nobody can say. */
+  done?: number
 }
 
 export type TaskCost = {
@@ -128,7 +130,8 @@ export type Sprint = {
   note?: string
 }
 
-export type SprintSummary = { name: string; path: string; text: string; usd: number; prompts: number; activeMs: number; hasEnded: boolean }
+/** `page`: the interactive report, when there is one. */
+export type SprintSummary = { page?: string; name: string; path: string; text: string; usd: number; prompts: number; activeMs: number; hasEnded: boolean }
 
 /** What this computer keeps across sessions, per project folder. */
 export type Ledger = {

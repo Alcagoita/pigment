@@ -6,6 +6,8 @@
 //   POST /v1/heartbeat  {session, person, ticket, usd, model?, ended?}   ended: the session closed
 //   GET  /v1/tasks      -> [{ticket, usd, prompts, firstAt, lastAt, activeMs, models: {model: usd}}]   (all tasks; the mod picks the sprint's)
 //   GET  /v1/live       -> [{session, person, ticket, usd, lastAt, model}] open sessions seen in the last 12 hours
+//   GET  /v1/days?from&to&tz -> [{day, ticket, model, person, usd, prompts, input, output, cacheRead, cacheWrite, activeMs}]
+//                          what was spent between two moments (ms), by local day (tz: minutes ahead of UTC); for the reports
 //   GET  /v1/people     -> [{person, ticket, model, usd, prompts, input, output, cacheRead, cacheWrite, activeMs}]
 //                          per person, task and model, read only when a sprint summary is written
 
@@ -84,6 +86,18 @@ export async function handle(request, env, now = Date.now()) {
     const models = new Map()
     for (const r of byModel.results) models.set(r.ticket, { ...models.get(r.ticket), [r.model]: r.usd })
     return json(results.map(t => ({ ...t, models: models.get(t.ticket) ?? {} })))
+  }
+
+  if (request.method === 'GET' && url.pathname === '/v1/days') {
+    const at = k => { const v = Number(url.searchParams.get(k)); return Number.isFinite(v) ? Math.trunc(v) : NaN }
+    const from = at('from'), to = at('to'), tz = at('tz')
+    if (!(from >= 0) || !(to > from) || !(Math.abs(tz) <= 14 * 60)) return json({ error: 'from, to and tz are needed' }, 400)
+    const { results } = await env.DB.prepare(
+      `SELECT date((at + ?3) / 1000, 'unixepoch') AS day, ticket, model, person, SUM(usd) AS usd, COUNT(*) AS prompts,
+         SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cacheRead, SUM(cache_write) AS cacheWrite, SUM(active_ms) AS activeMs
+       FROM prompts WHERE at >= ?1 AND at < ?2 GROUP BY day, ticket, model, person ORDER BY day`
+    ).bind(from, to, tz * 60_000).all()
+    return json(results)
   }
 
   if (request.method === 'GET' && url.pathname === '/v1/people') {

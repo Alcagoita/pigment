@@ -248,10 +248,10 @@ export type ProjectConfig = {
   jira?: { site: string; project: string }
 }
 
-/** The view a /pigment argument asks for: "manager" (or "sprint"), "developer" (or "dev", "work"); else none. */
+/** The view a /pigment argument asks for: "manager", "developer" (or "dev", "work"); else none. */
 export function viewFrom(args: string): 'manager' | 'developer' | undefined {
   const word = args.trim().toLowerCase()
-  if (word === 'manager' || word === 'sprint') return 'manager'
+  if (word === 'manager') return 'manager'
   if (word === 'developer' || word === 'dev' || word === 'work') return 'developer'
   return undefined
 }
@@ -399,7 +399,7 @@ export function peopleFrom(lines: Line[]): PersonTask[] {
 }
 
 /** Each person's totals over the given tasks, highest cost first. */
-export function peopleCost(rows: PersonTask[], tickets: string[]): PersonCost[] {
+export function peopleCost(rows: PersonTask[], tickets: string[], doneTickets?: string[]): PersonCost[] {
   const wanted = new Set(tickets)
   const by = new Map<string, PersonCost & { seen: Set<string> }>()
   for (const r of rows) {
@@ -412,7 +412,8 @@ export function peopleCost(rows: PersonTask[], tickets: string[]): PersonCost[] 
       cacheRead: p.cacheRead + (r.cacheRead ?? 0), tasks: p.seen.size, models: addModel(p.models, r.model, r.usd ?? 0) ?? p.models,
     })
   }
-  return [...by.values()].map(({ seen: _, ...p }) => p).sort((a, b) => b.usd - a.usd || a.person.localeCompare(b.person))
+  const isDone = new Set(doneTickets)
+  return [...by.values()].map(({ seen, ...p }) => ({ ...p, ...(doneTickets ? { tasks: [...seen].filter(t => t !== NO_TICKET).length, done: [...seen].filter(t => isDone.has(t)).length } : {}) })).sort((a, b) => b.usd - a.usd || a.person.localeCompare(b.person))
 }
 
 // ── Time per task ─────────────────────────────────────────────────────
@@ -491,7 +492,7 @@ export type JiraIssue = {
     statuscategorychangedate?: string | null
     assignee?: { displayName?: string } | null
     /** The Sprint field (customfield_10020 on Jira Cloud). */
-    customfield_10020?: { id: number; name: string; state?: string; startDate?: string; endDate?: string }[] | null
+    customfield_10020?: { id: number; name: string; state?: string; startDate?: string; endDate?: string; completeDate?: string | null }[] | null
   }
   changelog?: { histories?: { created: string; items?: { field?: string }[] }[] }
 }
@@ -513,7 +514,8 @@ export function sprintIssue(i: JiraIssue): SprintIssue {
     summary: i.fields?.summary,
     // Without the changelog (the Atlassian connector), a task in progress started when it entered that category.
     startedAt: moves[0] ?? (category === 'indeterminate' && i.fields?.statuscategorychangedate ? Date.parse(i.fields.statuscategorychangedate) : undefined),
-    doneAt: isDone ? (Number.isNaN(resolved) ? moves[moves.length - 1] : resolved) : undefined,
+    // Resolved, else its last status move, else (through the connector) when it entered the done category.
+    doneAt: isDone ? (Number.isNaN(resolved) ? moves[moves.length - 1] ?? (Number.isNaN(categoryAt) ? undefined : categoryAt) : resolved) : undefined,
     estimateMs: typeof estimate === 'number' && estimate > 0 ? estimate * 1000 : undefined,
     stage: isDone ? 'done' : category === 'indeterminate' ? 'doing' : 'todo',
     assignee: i.fields?.assignee?.displayName || undefined,
@@ -626,18 +628,21 @@ export function sprintSlug(name: string): string {
 export function summaryMarkdown(
   name: string,
   tasks: TaskCost[],
-  opts: { startDate?: string; endDate?: string; hasEnded: boolean; writtenAt: number; people?: PersonCost[] | null },
+  opts: { startDate?: string; endDate?: string; hasEnded: boolean; writtenAt: number; people?: PersonCost[] | null; own?: Set<string> },
 ): { text: string; usd: number; prompts: number; activeMs: number } {
   const usdTotal = tasks.reduce((n, t) => n + t.usd, 0)
   const prompts = tasks.reduce((n, t) => n + t.prompts, 0)
   const activeMs = tasks.reduce((n, t) => n + (t.activeMs ?? 0), 0)
+  const isOwn = (t: TaskCost) => (opts.own ? opts.own.has(t.ticket) : t.ticket !== NO_TICKET)
+  const mine = tasks.filter(isOwn)
+  const ownUsd = mine.reduce((n, t) => n + t.usd, 0)
   const day = (iso?: string) => (iso ? iso.slice(0, 10) : '')
   const when = opts.startDate || opts.endDate ? `${day(opts.startDate)} → ${day(opts.endDate)}` : ''
   const rows = [...tasks]
     .sort((a, b) => b.usd - a.usd)
     .map(t => {
       const est = t.estimateMs ? duration(t.estimateMs) : ''
-      const state = t.stage === 'done' || t.doneAt !== undefined ? 'done' : t.stage === 'doing' ? 'in development' : 'to do'
+      const state = !isOwn(t) ? (t.ticket === NO_TICKET ? '' : 'not in this sprint') : t.stage === 'done' || t.doneAt !== undefined ? 'done' : t.stage === 'doing' ? 'in development' : 'to do'
       return `| ${t.ticket} | ${(t.summary ?? '').replace(/\|/g, '/')} | ${usd(t.usd)} | ${t.prompts} | ${t.activeMs ? duration(t.activeMs) : ''} | ${est} | ${state} | ${modelsText(t.models)} |`
     })
   const text = [
@@ -647,9 +652,10 @@ export function summaryMarkdown(
     `Written by Pigment on ${new Date(opts.writtenAt).toISOString().slice(0, 10)}.`,
     '',
     `- **Cost:** ${usd(usdTotal)} (an estimate at list price)`,
+    ...(usdTotal - ownUsd > 0.005 ? [`- **On its tasks:** ${usd(ownUsd)}. **Outside them:** ${usd(usdTotal - ownUsd)}`] : []),
     `- **Prompts:** ${prompts}`,
     `- **Worked time:** ${duration(activeMs)} (time in sessions; pauses over 15 minutes don't count)`,
-    `- **Tasks:** ${tasks.length}, ${tasks.filter(t => t.stage === 'done' || t.doneAt !== undefined).length} done`,
+    `- **Tasks:** ${mine.length}, ${mine.filter(t => t.stage === 'done' || t.doneAt !== undefined).length} done`,
     '',
     '| Task | Summary | Cost | Prompts | Worked | Estimate | State | Models |',
     '|---|---|---|---|---|---|---|---|',
@@ -664,15 +670,16 @@ function peopleSection(people: PersonCost[] | null | undefined): string[] {
   if (people === undefined) return []
   if (people === null) return ['## By person', '', "I couldn't get the cost per person from the team server. It may need updating: see Pigment's README.", '']
   if (people.length === 0) return []
+  const hasDone = people.some(p => p.done !== undefined)
   const share = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '')
   return [
     '## By person',
     '',
     'Tokens count everything sent and received. Cache reads are context reused rather than sent again; they cost far less.',
     '',
-    '| Person | Cost | Tokens | Cache reads | Prompts | Worked | Tasks | Models |',
-    '|---|---|---|---|---|---|---|---|',
-    ...people.map(p => `| ${p.person.replace(/\|/g, '/')} | ${usd(p.usd)} | ${tokens(p.tokens)} | ${share(p.cacheRead, p.tokens)} | ${p.prompts} | ${p.activeMs ? duration(p.activeMs) : ''} | ${p.tasks} | ${modelsText(p.models)} |`),
+    `| Person | Cost | Tokens | Cache reads | Prompts | Worked | Tasks |${hasDone ? ' Done |' : ''} Models |`,
+    `|---|---|---|---|---|---|---|${hasDone ? '---|' : ''}---|`,
+    ...people.map(p => `| ${p.person.replace(/\|/g, '/')} | ${usd(p.usd)} | ${tokens(p.tokens)} | ${share(p.cacheRead, p.tokens)} | ${p.prompts} | ${p.activeMs ? duration(p.activeMs) : ''} | ${p.tasks} |${hasDone ? ` ${p.done ?? 0} |` : ''} ${modelsText(p.models)} |`),
     '',
   ]
 }
