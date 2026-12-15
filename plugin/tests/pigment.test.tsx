@@ -3,6 +3,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, withPigment, REMINDER_COMMAND, shareRequest, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
+import { costsFrom, daysFrom, fillPage, monthFrom, monthReport, monthSpan, peopleReport, pickSprint, reportAsk, sprintReport, sprintSpan, sprintsFrom } from '../hooks/report'
+import type { DayRow, SprintInfo } from '../hooks/report'
 import type { PromptCost } from '../types'
 
 const pane = (title: string) => ({
@@ -46,7 +48,7 @@ function engine(on: TestOn, branch: string | { name: string }, cost: { usd: numb
   const store = new Map<string, unknown>()
   on('env.get', (_, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? '/home/t' : undefined }))
   on('fs.exists', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.has(p) || [...files.keys()].some(k => k.startsWith(p + '/')) } })
-  on('fs.read', (_, e) => ({ value: files.get((e as unknown as { path: string }).path) ?? '' }))
+  on('fs.read', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.get(p) ?? (/\/report\/(sprint|people)\.html$/.test(p) ? 'PAGE /*DATA*/' : '') } })
   on('fs.write', (_, e) => { const a = e as unknown as { path: string; text: string }; files.set(a.path, a.text); return { value: undefined } })
   on('fs.list', (_, e) => {
     const dir = (e as unknown as { path: string }).path + '/'
@@ -55,6 +57,7 @@ function engine(on: TestOn, branch: string | { name: string }, cost: { usd: numb
   })
   on('http.fetch', (_, e) => {
     const a = e as unknown as { url: string; init?: { body?: string } }
+    if (opts.fetch && opts.fetch(a.url, a.init?.body) === 404) return { value: { status: 404, ok: false, headers: {}, text: '' } }
     if (opts.fetch) { posts.push(a.url + ' ' + (a.init?.body ?? '')); return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(opts.fetch(a.url, a.init?.body)) } } }
     posts.push(a.url + ' ' + (a.init?.body ?? ''))
     return { value: { status: 204, ok: true, headers: {}, text: '' } }
@@ -720,6 +723,160 @@ test('with compaction off, fill is against the model\'s window as before', async
   const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /Conversation 28% full/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /grown long/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('which report was asked for', () => {
+  expect(reportAsk('sprint 23')).toEqual({ kind: 'sprint', which: '23', isPeople: false })
+  expect(reportAsk('Sprint 23 resume')).toEqual({ kind: 'sprint', which: '23', isPeople: false })
+  expect(reportAsk('sprint 23 people')).toEqual({ kind: 'sprint', which: '23', isPeople: true })
+  expect(reportAsk('sprint')).toEqual({ kind: 'sprint', which: '', isPeople: false })
+  expect(reportAsk('month november')).toEqual({ kind: 'month', which: 'november', isPeople: false })
+  expect(reportAsk('manager')).toBeUndefined()
+  expect(reportAsk('')).toBeUndefined()
+  const dec = new Date(2026, 11, 15).getTime()
+  expect(monthFrom('', dec)).toEqual({ year: 2026, month: 11 })
+  expect(monthFrom('last', new Date(2026, 0, 3).getTime())).toEqual({ year: 2025, month: 11 })
+  expect(monthFrom('November', dec)).toEqual({ year: 2026, month: 10 })
+  expect(monthFrom('nov', new Date(2026, 1, 1).getTime())).toEqual({ year: 2025, month: 10 })
+  expect(monthFrom('2026-11', dec)).toEqual({ year: 2026, month: 10 })
+  expect(monthFrom('soon', dec)).toBeUndefined()
+})
+
+const H1 = 3_600_000
+const iso = (t: number) => new Date(t).toISOString()
+const at = (d: number, h: number) => new Date(2026, 11, d, h).getTime()
+const S22: SprintInfo = { id: 67, name: 'Sprint 22', state: 'closed', startDate: iso(at(1, 9)), completeDate: iso(at(3, 1)) }
+const S23: SprintInfo = { id: 68, name: 'Sprint 23', state: 'closed', startDate: iso(at(3, 3)), completeDate: iso(at(8, 15)) }
+const S24: SprintInfo = { id: 69, name: 'Sprint 24', state: 'active', startDate: iso(at(8, 16)) }
+const line23 = (when: number, ticket: string, usd: number, person = 'Ana') => ({ at: when, session: 's', person, ticket, usd, input: 1, output: 1, cacheRead: 8, cacheWrite: 0, activeMs: H1, model: 'claude-opus-5-5' })
+const issue = (key: string, sprints: SprintInfo[], done?: number, summary = key) => ({ key, fields: { summary, status: { statusCategory: { key: done ? 'done' : 'indeterminate' } }, resolutiondate: done ? iso(done) : null, customfield_10020: sprints } }) as never
+
+test('a sprint: which one, and exactly when its money counts', () => {
+  const all = sprintsFrom([issue('KAN-1', [S24]), issue('KAN-2', [S22, S23]), issue('KAN-3', [{ id: 70, name: 'Sprint 25', state: 'future' }])])
+  expect(all.map(s => s.name)).toEqual(['Sprint 22', 'Sprint 23', 'Sprint 24'])
+  expect(pickSprint(all, '')?.name).toBe('Sprint 24')
+  expect(pickSprint(all, 'last')?.name).toBe('Sprint 23')
+  expect(pickSprint(all, '22')?.name).toBe('Sprint 22')
+  expect(pickSprint(all, 'sprint 23')?.name).toBe('Sprint 23')
+  expect(pickSprint(all, '3')).toBeUndefined()
+  // The two hours between 22 and 23 count in 23; a closed sprint stops at its close.
+  expect(sprintSpan(all, S23, at(20, 0))).toEqual({ from: at(3, 1), to: at(8, 15), isOpen: false })
+  expect(sprintSpan(all, S24, at(10, 0))).toEqual({ from: at(8, 15), to: at(10, 0), isOpen: true })
+  expect(sprintSpan(all, S22, at(20, 0)).from).toBe(at(1, 9))
+})
+
+test('every prompt counts by its date: spend outside the tasks, done by the close, no names in the report', () => {
+  const lines = [
+    line23(at(2, 10), 'KAN-1', 5), line23(at(2, 11), 'No ticket', 70),     // before: Sprint 22's
+    line23(at(3, 2), 'No ticket', 3, 'Rui'),                               // between the two: Sprint 23's
+    line23(at(4, 10), 'KAN-1', 10), line23(at(4, 11), 'KAN-2', 4, 'Rui'), line23(at(5, 10), 'KAN-9', 2),
+    line23(at(8, 20), 'KAN-1', 99),                                        // after the close
+  ]
+  const raw = [issue('KAN-1', [S22, S23], at(7, 9)), issue('KAN-2', [S23], at(9, 9)), issue('KAN-3', [S23], at(6, 9))]
+  const all = [S22, S23, S24]
+  const per = (s: SprintInfo, r: never[]) => { const span = sprintSpan(all, s, at(20, 0)); return { id: s.id, raw: r, startDate: s.startDate!, name: s.name, span, issues: (r as never[]).map(sprintIssue), rows: daysFrom(lines, span) } }
+  const p = per(S23, raw)
+  const d = sprintReport(p, [per(S22, [issue('KAN-1', [S22, S23], at(7, 9))])], 'app', 'https://x.atlassian.net')
+  expect(d.history.map(h => [h.name, h.usd, h.on, h.done, h.tasks])).toEqual([['Sprint 22', 75, 5, 0, 1], ['Sprint 23', 19, 14, 2, 3]])
+  // KAN-2 was finished after the close; KAN-1 came from Sprint 22, where it had cost $5.
+  expect(d.tasks.map(t => [t.key, t.isDone, t.isCarried ?? false, t.before ?? 0])).toEqual([['KAN-1', true, true, 5], ['KAN-2', false, false, 0], ['KAN-3', true, false, 0]])
+  expect(d.jira).toBe('https://x.atlassian.net/browse/')
+  expect(JSON.stringify(d)).not.toMatch(/Ana|Rui/)
+  expect(sprintReport(p, [], 'app', 'javascript:alert(1)').jira).toBe('')
+
+  const who = peopleReport(d, p.rows, new Map([['KAN-9', 'From elsewhere']]))
+  expect(who.people.map(x => [x.name, x.usd, x.done, x.tokens, x.tasks.map(t => `${t.key} ${t.state}`)])).toEqual([
+    ['Ana', 12, 1, 20, ['KAN-1 done', 'KAN-9 other']], ['Rui', 7, 0, 20, ['KAN-2 open', 'No ticket ']],
+  ])
+  expect(who.people[0]!.tasks[1]!.title).toBe('From elsewhere')
+  expect(costsFrom(p.rows).find(t => t.ticket === 'KAN-1')).toMatchObject({ usd: 10, prompts: 1 })
+  // A task title can't close the script its data sits in.
+  expect(fillPage('<script>/*DATA*/</script>', { ...d, name: '</script>$&' })).toMatch(/^<script>[^<]*<\/script>$/)
+})
+
+test('a month, for a team without sprints', () => {
+  const now = at(15, 12)
+  const m = { year: 2026, month: 11 }
+  const rows = daysFrom([line23(at(4, 1), 'KAN-1', 10), line23(at(5, 1), 'No ticket', 5), line23(new Date(2026, 10, 30).getTime(), 'KAN-1', 7)], monthSpan(m, now))
+  const open = { key: 'KAN-2', summary: 'Open', stage: 'doing' as const, doingSince: at(2, 1) }
+  const d = monthReport({ name: 'December 2026', span: monthSpan(m, now), rows, issues: [{ key: 'KAN-1', summary: 'One', stage: 'done', doneAt: at(6, 1) }, open, { key: 'KAN-3', stage: 'done', doneAt: new Date(2026, 10, 2).getTime() }] }, [], new Map([['KAN-1', 17]]), 'app', '')
+  expect(d.tasks).toEqual([{ key: 'KAN-1', title: 'One', isDone: true, total: 17 }, { key: 'KAN-2', title: 'Open', isDone: false, since: '2026-12-02' }])
+  expect(d.history[0]).toMatchObject({ usd: 15, on: 10, isOpen: true })
+  expect(monthSpan({ year: 2026, month: 10 }, now).isOpen).toBe(false)
+})
+
+const REPORT_FILES = () => new Map([['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'cloud', serverUrl: 'https://pigment-app.team.workers.dev' })], ['/home/t/.pigment/keys/pigment-app.txt', 'k3y-0123456789abcdef\n']])
+const jira23 = (tool: string, args: Record<string, unknown>) => {
+  if (tool === 'getAccessibleAtlassianResources') return [{ id: 'cloud-1', url: 'https://team.atlassian.net' }]
+  const jql = String(args.jql)
+  const issues = [issue('KAN-55', [S23], at(6, 9), 'Invite link'), issue('KAN-60', [S24], undefined, 'Share')]
+  if (/sprint = 68/.test(jql)) return { issues: [issues[0]] }
+  if (/sprint = 69|openSprints/.test(jql)) return { issues: [issues[1]] }
+  if (/sprint = "Sprint 7"/.test(jql)) return undefined
+  return { issues }
+}
+const days23: DayRow[] = [
+  { day: '2026-12-04', ticket: 'KAN-55', model: 'claude-opus-5-5', person: 'Ana', usd: 12.5, prompts: 3, input: 1, output: 1, cacheRead: 8, cacheWrite: 0, activeMs: H1 },
+  { day: '2026-12-05', ticket: 'No ticket', model: 'claude-opus-5-5', person: 'Rui', usd: 2.5, prompts: 1, input: 1, output: 1, cacheRead: 8, cacheWrite: 0, activeMs: H1 },
+]
+
+test('/pigment sprint 23 writes and opens the report, any time; people is its own private file', async ($, on) => {
+  const files = REPORT_FILES()
+  const runs: { argv: string[]; stdin?: string }[] = []
+  const posts: string[] = []
+  engine(on, 'KAN-55-invite', { usd: 0, percent: 10 }, files, posts, {
+    now: at(15, 12), runs, mcp: { server: 'atl', call: jira23 },
+    fetch: url => (url.includes('/v1/days') ? days23 : []),
+  })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  const r = await $.command.run({ command: 'pigment', args: 'Sprint 23 resume' } as never) as { text?: string }
+  expect(r.text).toBe("Sprint 23 is open in your browser. It's saved in /work/app/.pigment/sprints/sprint-23.html.")
+  const page = JSON.parse((files.get('/work/app/.pigment/sprints/sprint-23.html') ?? '').replace('PAGE ', ''))
+  expect(page.history.at(-1)).toMatchObject({ name: 'Sprint 23', usd: 15, on: 12.5, done: 1, tasks: 1 })
+  expect(JSON.stringify(page)).not.toMatch(/Ana|Rui/)
+  expect(posts.some(p => p.includes(`/v1/days?from=${at(3, 3)}&to=${at(8, 15)}&tz=`))).toBe(true)
+  expect(runs.at(-1)!.argv.at(-1)).toBe('/work/app/.pigment/sprints/sprint-23.html')
+  const md = files.get('/work/app/.pigment/sprints/sprint-23.md') ?? ''
+  expect(md).toMatch(/\*\*On its tasks:\*\* \$12\.50\. \*\*Outside them:\*\* \$2\.50/)
+  expect(md).toMatch(/\*\*Tasks:\*\* 1, 1 done/)
+  expect(md).toMatch(/\| Person \| Cost .*\| Tasks \| Done \| Models \|/)
+  expect(md).toMatch(/\| Ana \| \$12\.50 .*\| 1 \| 1 \|/)
+
+  const who = await $.command.run({ command: 'pigment', args: 'sprint 23 people' } as never) as { text?: string }
+  expect(who.text).toMatch(/^Cost by person for Sprint 23 is open in your browser\. It's saved in \/home\/t\/\.pigment\/reports\/app-sprint-23-people\.html\.$/)
+  const saved = runs.find(x => x.argv.at(-1) === 'app-sprint-23-people.html')!
+  expect(saved.argv[2]).toMatch(/^umask 077;/)
+  expect(saved.stdin).toMatch(/"name":"Ana"/)
+  expect([...files.keys()].some(k => k.startsWith('/work/app') && /people/.test(k))).toBe(false)
+
+  const month = await $.command.run({ command: 'pigment', args: 'month' } as never) as { text?: string }
+  expect(month.text).toMatch(/^December 2026 so far is open in your browser/)
+  const missing = await $.command.run({ command: 'pigment', args: 'sprint 7' } as never) as { text?: string }
+  expect(missing.text).toBe("I can't find Sprint 7 in Jira.")
+})
+
+test('a team server that cannot count by day says so', async ($, on) => {
+  engine(on, 'KAN-55-invite', { usd: 0, percent: 10 }, REPORT_FILES(), [], {
+    now: at(15, 12), mcp: { server: 'atl', call: jira23 }, fetch: url => (url.includes('/v1/days') ? 404 : []),
+  })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  const r = await $.command.run({ command: 'pigment', args: 'sprint 23' } as never) as { text?: string }
+  expect(r.text).toMatch(/team server needs an update/)
+})
+
+test('the sprint view: No ticket counts from the sprint\'s start, and the reports are always there', { options: { role: 'manager' } }, async ($, on) => {
+  engine(on, 'KAN-60-share', { usd: 0, percent: 10 }, REPORT_FILES(), [], {
+    now: at(15, 12), mcp: { server: 'atl', call: jira23 },
+    fetch: url => url.includes('/v1/days') ? [{ ...days23[0]!, ticket: 'KAN-60', usd: 8 }, days23[1]!]
+      : url.endsWith('/v1/tasks') ? [{ ticket: 'KAN-60', usd: 8, prompts: 1, lastAt: 1 }, { ticket: 'No ticket', usd: 96.08, prompts: 119, lastAt: 1 }] : [],
+  })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'pigment', args: '' } as never)
+  const ui = await $.ui.mount({ ...pane('Pigment · app · Sprint 24'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^\$10\.50$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /96\.08|104\.08/ })).toBeFalsy()
+  for (const key of ['report-now', 'report-last', 'report-month', 'report-people']) expect(await ui.find({ type: 'Button', key })).toBeTruthy()
   await ui.unmount()
 })
 

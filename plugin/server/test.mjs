@@ -69,6 +69,15 @@ const ana = people.filter(r => r.person === 'Ana' && r.ticket === 'KAN-55')
 assert.deepEqual(ana.map(r => [r.model, r.usd, r.prompts]).sort(), [['claude-opus-5-5', 4, 2], ['claude-sonnet-5-5', 6, 1]])
 assert.equal(people.find(r => r.person === 'Rui').usd, 33)
 
+// By date: only the prompts between the two moments, on the caller's own day.
+const day0 = new Date(T0).toISOString().slice(0, 10)
+const days = await (await handle(req('GET', `/v1/days?from=${T0}&to=${T0 + 2}&tz=0`), env, T0)).json()
+assert.deepEqual(days.map(r => [r.day, r.ticket, r.model, r.person, r.usd, r.prompts]), [[day0, 'KAN-55', 'claude-opus-5-5', 'Ana', 4, 1], [day0, 'KAN-55', 'claude-sonnet-5-5', 'Ana', 6, 1]])
+const ahead = await (await handle(req('GET', `/v1/days?from=${T0}&to=${T0 + 1}&tz=840`), env, T0)).json()
+assert.equal(ahead[0].day, new Date(T0 + 14 * 3_600_000).toISOString().slice(0, 10))
+assert.equal((await handle(req('GET', '/v1/days?from=5&to=1&tz=0'), env, T0)).status, 400)
+assert.equal((await handle(req('GET', '/v1/days?from=0&to=1&tz=0', null, 'wrong'), env, T0)).status, 401)
+
 const cols = db.prepare("SELECT name FROM pragma_table_info('prompts')").all().map(r => r.name)
 assert.ok(!cols.includes('label') && !cols.includes('text'), 'no prompt text is stored')
 assert.equal((await handle(req('POST', '/v1/prompt', { person: 'x' }), env, T0)).status, 400)
