@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, withPigment, REMINDER_COMMAND, shareRequest, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { promptTitle, activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, withPigment, REMINDER_COMMAND, shareRequest, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
 import { comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthReport, monthSpan, peopleReport, pickSprint, reportAsk, sprintReport, sprintSpan, sprintsFrom } from '../hooks/report'
@@ -134,6 +134,43 @@ test('Your work: this prompt, this task and this session', async ($, on) => {
     expect(await ui.find({ type: 'Text', text: /^Opus 5\.5$/ })).toBeTruthy()
     await ui.unmount()
   }
+})
+
+test("a prompt's title: the person's words, or who sent it", () => {
+  expect(promptTitle('  Add the\n invite link ', { kind: 'composer' })).toBe('Add the invite link')
+  expect(promptTitle('<MyButton> has no label', { kind: 'composer' })).toBe('<MyButton> has no label')
+  expect(promptTitle('Check the deploy', { kind: 'scheduled-trigger' })).toBe('Check the deploy')
+  expect(promptTitle('<task-notification> <task-id>b1</task-id>', { kind: 'task-notification' })).toBe('News from a background task')
+  expect(promptTitle('<agent-message from="ab7e"> Done', { kind: 'unclassified' })).toBe('A message from another agent')
+  expect(promptTitle('Is it ready?', { kind: 'channel', server: 'Slack' })).toBe('A message from Slack')
+  expect(promptTitle('<idle>', { kind: 'unclassified' }, true)).toBe('A note from Claude Code')
+  expect(promptTitle(' ')).toBe('(no text)')
+})
+
+test('A message that arrives mid-turn loses no cost, and is never shown as raw text', async ($, on) => {
+  const cost = { usd: 0.5, percent: 30 }
+  engine(on, 'KAN-55-invite-link', cost)
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'Add the invite link', origin: { kind: 'composer' } } as never)
+  cost.usd = 2.5 // $2.00 spent before the message arrives
+  await $.prompt.submit({ text: '<agent-message from="ab7e6c25"> Done.', origin: { kind: 'peer-send-message' }, turnId: 't1' } as never)
+  cost.usd = 3.5
+  await $.turn.complete(finish)
+  // Queued behind the first turn, it then runs as a turn of its own.
+  cost.usd = 3.75
+  await $.turn.complete(finish)
+  // Typed once idle: its own prompt, from where the count stands.
+  cost.usd = 4
+  await $.prompt.submit({ text: 'Share sheet', origin: { kind: 'composer' } } as never)
+  cost.usd = 4.1
+  await $.turn.complete(finish)
+
+  const ui = await $.ui.mount({ ...pane('Pigment · Your work'), surface: 'desktop' })
+  for (const text of [/^Add the invite link$/, /^\$3\.00$/, /^A message from another agent$/, /^\$0\.25$/, /^Share sheet$/, /^\$3\.35$/]) {
+    expect(await ui.find({ type: 'Text', text })).toBeTruthy()
+  }
+  expect(await ui.find({ type: 'Text', text: /agent-message/ })).toBeFalsy()
+  await ui.unmount()
 })
 
 test('The sprint: by task and working now, on this computer', { options: { role: 'manager' } }, async ($, on) => {

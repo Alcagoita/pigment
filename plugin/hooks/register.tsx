@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
   activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, openQuiet, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, fillPercent, fillText, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
+  isLogStatus, jiraStarted, fillPercent, fillText, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd, promptTitle,
 } from './lib'
 import {
   brandPage, comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthName, monthReport, monthSpan, peopleReport, pickSprint, reportAsk,
@@ -1005,12 +1005,15 @@ export const register: Register = (on, options) => {
       // Another session in the same checkout may have switched the branch: that isn't this session's task.
       const root = await $.session.root().catch(() => c.root)
       const ticket = root !== c.ticketRoot ? await settleTicket($, c, root) : c.ticket
-      const label = e.text.replace(/\s+/g, ' ').trim().slice(0, 60) || '(no text)'
+      const label = promptTitle(e.text, e.origin, e.isMeta)
       const at = await $.clock.now()
       const l = ticket === w.ticket ? null : await loadLedger($, c)
       await update($, work, x => ({
         ...x, ticket, heldTicket: c.heldTicket, logOffer: keepsOffer(x.logOffer?.ticket, ticket) ? x.logOffer : undefined, taskUsd: l ? l.tasks[ticket]?.usd ?? 0 : x.taskUsd, taskModels: l ? l.tasks[ticket]?.models : x.taskModels,
-        pendingUsd: now.cost?.usd ?? x.sessionUsd, pendingLabel: label, pendingAt: at,
+        // Sent while a turn is running: that turn keeps its start, or what it has spent so far would be lost.
+        ...(e.turnId && x.pendingLabel !== undefined
+          ? { queued: [...(x.queued ?? []), label] }
+          : { pendingUsd: now.cost?.usd ?? x.sessionUsd, pendingLabel: label, pendingAt: at, queued: undefined }),
       }))
     }
     return next(e)
@@ -1050,8 +1053,11 @@ export const register: Register = (on, options) => {
       const updated: Work = {
         ...x, sessionUsd: total, taskUsd: l.tasks[row.ticket]?.usd ?? x.taskUsd, taskModels: l.tasks[row.ticket]?.models,
         hasUnknownPrice: now.cost?.hasUnknownPrice === true, contextPercent: fillPercent(now.context, c.compactAt),
-        prompts: [...x.prompts, row].slice(-200), pendingUsd: undefined, pendingLabel: undefined,
-        pendingAt: undefined, lastEndAt: endAt,
+        prompts: [...x.prompts, row].slice(-200), lastEndAt: endAt,
+        // A queued prompt may run next as a turn of its own, with no new submit. If it was read inside this turn, the next prompt replaces it.
+        ...(x.queued?.length
+          ? { pendingUsd: total, pendingLabel: x.queued[0], pendingAt: endAt, queued: x.queued.slice(1) }
+          : { pendingUsd: undefined, pendingLabel: undefined, pendingAt: undefined, queued: undefined }),
         waiting: left,
       }
       const isNew = signalsFor(updated).some(s => !before.includes(s))

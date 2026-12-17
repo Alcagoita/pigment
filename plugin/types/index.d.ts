@@ -38,6 +38,8 @@ export type Work = {
   pendingUsd?: number
   pendingLabel?: string
   pendingAt?: number
+  /** Titles of the prompts sent while a turn was running, in order. */
+  queued?: string[]
   /** When the last turn ended, for the reading-and-thinking time before the next prompt. */
   lastEndAt?: number
   /** The task reached the status where time is logged (Testing), with this person's worked time not logged yet. */

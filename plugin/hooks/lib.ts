@@ -181,6 +181,16 @@ export function addPrompt(l: Ledger, row: PromptCost, session: string, person: s
   }
 }
 
+/** A prompt's title in the list: the person's own words, or who sent it when it wasn't them. Never the raw message. */
+export function promptTitle(text: string, origin?: { kind: string; server?: string }, isMeta?: boolean): string {
+  const kind = origin?.kind ?? ''
+  if (kind === 'task-notification' || /^\s*<task-notification\b/.test(text)) return 'News from a background task'
+  if (kind === 'channel') return `A message from ${origin?.server ?? 'a channel'}`
+  if (/^(peer|peer-send-message|projects-relay|coordinator|observer|observer-activity)$/.test(kind) || /^\s*<agent-message\b/.test(text)) return 'A message from another agent'
+  if (isMeta && kind === 'unclassified') return 'A note from Claude Code'
+  return text.replace(/\s+/g, ' ').trim().slice(0, 60) || '(no text)'
+}
+
 /** "Opus 5.5" from claude-opus-5-5 (a date or a [1m] after it is left out); any other id as it is. */
 export function modelName(id: string): string {
   const m = /(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?=$|[-@\[])/i.exec(id)
