@@ -15,15 +15,15 @@ export type Span = { from: number; to: number; isOpen: boolean }
 
 // ── What was asked ───────────────────────────────────────────────────
 
-export type ReportAsk = { kind: 'sprint' | 'month'; which: string; isPeople: boolean }
+export type ReportAsk = { kind: 'sprint' | 'month' | 'evolution'; which: string; isPeople: boolean }
 
 const FILLER = new Set(['resume', 'summary', 'report', 'the', 'for', 'of', 'by', 'cost'])
 
-/** "/pigment sprint 23", "sprint 23 people", "month november": which report, or undefined when it isn't one. */
+/** "/pigment sprint 23", "sprint 23 people", "month november", "evolution people": which report, or undefined when it isn't one. */
 export function reportAsk(args: string): ReportAsk | undefined {
   const words = args.trim().split(/\s+/)
   const kind = words.shift()?.toLowerCase()
-  if (kind !== 'sprint' && kind !== 'month') return undefined
+  if (kind !== 'sprint' && kind !== 'month' && kind !== 'evolution') return undefined
   const isPeople = words.some(w => /^(people|person)$/i.test(w))
   return { kind, isPeople, which: words.filter(w => !/^(people|person)$/i.test(w) && !FILLER.has(w.toLowerCase())).join(' ') }
 }
@@ -222,6 +222,55 @@ export function peopleReport(d: ReportData, rows: DayRow[], titles: Map<string, 
   }
 }
 
+// ── Evolution: sprint reports, side by side ──────────────────────────
+
+/** As many sprints as a bar chart still reads well with. */
+export const MAX_EVOLUTION = 6
+
+export type SprintPeriod = Period & { id: number; raw: JiraIssue[]; startDate: string }
+export type LeftOut = { name: string; why: 'early' | 'overlap' }
+/** One sprint's report as the page compares it. `at`: when its money started counting. */
+export type EvolutionSprint = Omit<ReportData, 'history'> & { id: number; at: number; days: number }
+/** `who`: one entry with no name for the team, or one per person in name order. */
+export type EvolutionData = {
+  project: string; isPeople: boolean; counted: string; max: number; left: LeftOut[]
+  who: { name: string; sprints: EvolutionSprint[] }[]
+}
+
+/**
+ * The sprints that can be compared, oldest first: counted from their first day, and not overlapping the one before,
+ * so no prompt counts in two of them. `firstAt`: the first prompt Pigment counted in this project.
+ */
+export function comparable(sprints: SprintInfo[], firstAt: number, now: number): { fit: SprintInfo[]; left: LeftOut[] } {
+  const fit: SprintInfo[] = []
+  const left: LeftOut[] = []
+  let end = 0
+  for (const s of sprints) {
+    const span = sprintSpan(sprints, s, now)
+    if (span.from < firstAt) { left.push({ name: s.name, why: 'early' }); continue }
+    if (span.from < end) { left.push({ name: s.name, why: 'overlap' }); continue }
+    fit.push(s)
+    end = span.to
+  }
+  return { fit: fit.slice(-MAX_EVOLUTION), left }
+}
+
+/** The team's sprints, or each person's, built from the same report `/pigment sprint` makes. `periods`: oldest first. */
+export function evolutionReport(periods: SprintPeriod[], left: LeftOut[], firstAt: number, project: string, site: string, isPeople: boolean): EvolutionData {
+  const sprints = (person?: string): EvolutionSprint[] => {
+    const mine = periods.map(p => (person === undefined ? p : { ...p, rows: p.rows.filter(r => r.person === person) }))
+    return mine.map((p, i) => {
+      const { history: _, ...report } = sprintReport(p, mine.slice(0, i), project, site)
+      return { ...report, id: p.id, at: p.span.from, days: (p.span.to - p.span.from) / DAY_MS }
+    }).filter(r => r.rows.length > 0)
+  }
+  const names = [...new Set(periods.flatMap(p => p.rows.map(r => r.person)))].sort((a, b) => a.localeCompare(b))
+  return {
+    project, isPeople, counted: localDay(firstAt), max: MAX_EVOLUTION, left,
+    who: isPeople ? names.map(name => ({ name, sprints: sprints(name) })) : [{ name: '', sprints: sprints() }],
+  }
+}
+
 /** One row per task from the day rows: what it cost in the period, whoever worked on it. */
 export function costsFrom(rows: DayRow[]): { ticket: string; usd: number; prompts: number; activeMs: number; models: Record<string, number> }[] {
   const by = new Map<string, { ticket: string; usd: number; prompts: number; activeMs: number; models: Record<string, number> }>()
@@ -236,6 +285,6 @@ export function costsFrom(rows: DayRow[]): { ticket: string; usd: number; prompt
 }
 
 /** The page: its template with the data in it. `<` is escaped, so no title can close the script it sits in. */
-export function fillPage(template: string, data: ReportData | PeopleData): string {
+export function fillPage(template: string, data: ReportData | PeopleData | EvolutionData): string {
   return template.split('/*DATA*/').join(JSON.stringify(data).replace(/</g, '\\u003c'))
 }
