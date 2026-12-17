@@ -48,7 +48,7 @@ function engine(on: TestOn, branch: string | { name: string }, cost: { usd: numb
   const store = new Map<string, unknown>()
   on('env.get', (_, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? '/home/t' : undefined }))
   on('fs.exists', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.has(p) || [...files.keys()].some(k => k.startsWith(p + '/')) } })
-  on('fs.read', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.get(p) ?? (/\/report\/(sprint|people|evolution)\.html$/.test(p) ? 'PAGE /*DATA*/' : '') } })
+  on('fs.read', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.get(p) ?? (/\/report\/(sprint|people|evolution)\.html$/.test(p) ? 'PAGE /*BRAND*/ /*DATA*/' : p.endsWith('/report/brand.css') ? 'LOOK' : '') } })
   on('fs.write', (_, e) => { const a = e as unknown as { path: string; text: string }; files.set(a.path, a.text); return { value: undefined } })
   on('fs.list', (_, e) => {
     const dir = (e as unknown as { path: string }).path + '/'
@@ -867,7 +867,7 @@ test('/pigment sprint 23 writes and opens the report, any time; people is its ow
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
   const r = await $.command.run({ command: 'pigment', args: 'Sprint 23 resume' } as never) as { text?: string }
   expect(r.text).toBe("Sprint 23 is open in your browser. It's saved in /work/app/.pigment/sprints/sprint-23.html.")
-  const page = JSON.parse((files.get('/work/app/.pigment/sprints/sprint-23.html') ?? '').replace('PAGE ', ''))
+  const page = JSON.parse((files.get('/work/app/.pigment/sprints/sprint-23.html') ?? '').replace('PAGE LOOK ', ''))
   expect(page.history.at(-1)).toMatchObject({ name: 'Sprint 23', usd: 15, on: 12.5, done: 1, tasks: 1 })
   expect(JSON.stringify(page)).not.toMatch(/Ana|Rui/)
   expect(posts.some(p => p.includes(`/v1/days?from=${at(3, 3)}&to=${at(8, 15)}&tz=`))).toBe(true)

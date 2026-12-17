@@ -7,7 +7,7 @@ import {
   isLogStatus, jiraStarted, fillPercent, fillText, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import {
-  comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthName, monthReport, monthSpan, peopleReport, pickSprint, reportAsk,
+  brandPage, comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthName, monthReport, monthSpan, peopleReport, pickSprint, reportAsk,
   sprintReport, sprintSpan, sprintsFrom,
 } from './report'
 import type { DayRow, EvolutionData, Period, ReportAsk, ReportData, Span, SprintInfo, SprintPeriod } from './report'
@@ -673,10 +673,15 @@ async function buildEvolution($: EngineInterface, c: Ctx, isPeople: boolean): Pr
 function projectName(c: Ctx): string { return c.root.replace(/\/+$/, '').split('/').pop() || 'Project' }
 function jiraSite(c: Ctx, link: JiraLink): string { return link.kind === 'rest' ? jiraBase(c) : link.url ?? '' }
 
+async function template($: EngineInterface, page: 'sprint' | 'people' | 'evolution'): Promise<string> {
+  const read = (f: string) => $.fs.read(`${$.plugin.root}/report/${f}`)
+  return brandPage(await read(`${page}.html`), await read('brand.css'))
+}
+
 /** Writes the page and the Markdown summary next to each other in `.pigment/sprints/`, and shows them in the sprint view. */
 async function saveReport($: EngineInterface, c: Ctx, b: Built): Promise<string> {
   const page = `${SPRINTS}/${sprintSlug(b.data.name)}.html`
-  await $.fs.write(`${c.root}/${page}`, fillPage(await $.fs.read(`${$.plugin.root}/report/sprint.html`), b.data))
+  await $.fs.write(`${c.root}/${page}`, fillPage(await template($, 'sprint'), b.data))
   if (b.data.kind === 'month') return page
   const cost = new Map(costsFrom(b.now.rows).map(t => [t.ticket, t]))
   const blank = (ticket: string) => ({ ticket, usd: 0, prompts: 0, activeMs: 0, models: {} })
@@ -697,13 +702,13 @@ async function saveReport($: EngineInterface, c: Ctx, b: Built): Promise<string>
 
 /** The per-person page goes in the person's own home folder, readable only by them: names don't belong in the repository. */
 async function savePeople($: EngineInterface, c: Ctx, b: Built): Promise<string> {
-  const html = fillPage(await $.fs.read(`${$.plugin.root}/report/people.html`), peopleReport(b.data, b.now.rows, b.titles))
+  const html = fillPage(await template($, 'people'), peopleReport(b.data, b.now.rows, b.titles))
   return saveAtHome($, `${sprintSlug(projectName(c))}-${sprintSlug(b.data.name)}-people.html`, html)
 }
 
 /** The evolution page: the team's next to the sprint reports, the one with names at home like the other. */
 async function saveEvolution($: EngineInterface, c: Ctx, d: EvolutionData): Promise<string> {
-  const html = fillPage(await $.fs.read(`${$.plugin.root}/report/evolution.html`), d)
+  const html = fillPage(await template($, 'evolution'), d)
   if (d.isPeople) return saveAtHome($, `${sprintSlug(d.project)}-evolution-people.html`, html)
   const path = `${c.root}/${SPRINTS}/evolution.html`
   await $.fs.write(path, html)

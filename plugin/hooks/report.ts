@@ -284,6 +284,11 @@ export function costsFrom(rows: DayRow[]): { ticket: string; usd: number; prompt
   return [...by.values()]
 }
 
+/** A report's template with the shared look in it: every report carries its own copy, so the saved page works alone. */
+export function brandPage(template: string, css: string): string {
+  return template.split('/*BRAND*/').join(css)
+}
+
 /** The page: its template with the data in it. `<` is escaped, so no title can close the script it sits in. */
 export function fillPage(template: string, data: ReportData | PeopleData | EvolutionData): string {
   return template.split('/*DATA*/').join(JSON.stringify(data).replace(/</g, '\\u003c'))

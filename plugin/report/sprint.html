@@ -6,20 +6,8 @@
 <meta name="referrer" content="no-referrer">
 <title>Sprint report</title>
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#1b1a18);--soft:light-dark(#f5f4f1,#262421);--ink:light-dark(#1a1a18,#f6f5f2);--mute:light-dark(#66635c,#a8a49b);--line:light-dark(#dddad3,#3a3733);
---on:light-dark(#cf5f38,#e07a55);--out:light-dark(#2f5590,#6a93d8)}
-*{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
-.page{max-width:1080px;margin:auto;padding:clamp(24px,4vw,48px) max(5vw,16px) 56px}
-h1{font-size:clamp(34px,5.6vw,58px);line-height:1.04;letter-spacing:-.03em;font-weight:600;margin:clamp(28px,5vw,56px) 0 14px;text-wrap:balance}
-h2{font-size:22px;line-height:1.25;letter-spacing:-.01em;font-weight:600;margin:0 0 4px}
-p{margin:0}.mute{color:var(--mute)}.small{font-size:14px}b{font-weight:600}
+/*BRAND*/
 section{margin-top:clamp(44px,5.5vw,68px)}
-button,input{font:inherit;color:inherit}button{background:none;border:0;padding:0;text-align:start;cursor:pointer}
-:focus-visible{outline:2px solid var(--out);outline-offset:2px;border-radius:4px}
-.top{display:flex;justify-content:space-between;align-items:center;gap:12px 24px;flex-wrap:wrap}.acts{display:flex;gap:4px 20px;flex-wrap:wrap}
-.acts button,.link{font-size:14px;min-height:44px;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:4px}.acts button:hover,.link:hover{text-decoration-color:currentColor}
-.mark{display:block;width:190px;height:14px;margin-bottom:22px;color:var(--on)}
 /* tasks and outside them: straight edges, so the lengths can be read */
 .split{display:flex;gap:2px;height:44px;margin-top:36px}.split i{display:block}.split i:last-child{border-radius:0 4px 4px 0}
 .parts{display:flex;gap:2px;margin-top:14px}.parts>div{padding-right:20px}.parts b{display:block;font-size:26px;line-height:1.2;letter-spacing:-.015em}.parts span{display:block;font-size:14px;color:var(--mute)}
@@ -29,8 +17,7 @@ button.l:hover,.row:hover{background:var(--soft)}.lines .go{color:var(--mute);fl
 .vs{display:grid;grid-template-columns:104px minmax(0,1fr) 84px 76px 88px;gap:4px 20px;align-items:center;padding:13px 0;border-top:1px solid var(--line)}.vs>:nth-child(n+3){text-align:end}.vs span{display:block;font-size:13px;color:var(--mute)}
 .sb{display:flex;gap:2px;height:20px}.sb i{display:block}.sb i:last-child{border-radius:0 4px 4px 0}
 .head{display:flex;justify-content:space-between;align-items:end;gap:12px 24px;flex-wrap:wrap;margin-bottom:14px}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px}.seg button{padding:0 16px;min-height:44px;font-size:14px}.seg [aria-pressed=true]{font-weight:600;box-shadow:inset 0 -2px var(--ink)}
-.groups{display:flex;flex-wrap:wrap;gap:0 28px;margin-bottom:10px}.groups button{min-height:44px;font-size:15px}.groups [aria-pressed=true]{font-weight:600;box-shadow:inset 0 -2px var(--ink)}.groups span{color:var(--mute)}
+.groups{display:flex;flex-wrap:wrap;gap:0 28px;margin-bottom:10px}.groups button{min-height:44px;font-size:15px;font-weight:500;border-bottom:2px solid transparent}.groups [aria-pressed=true]{border-color:var(--on)}.groups span{color:var(--mute)}
 input{width:100%;border:0;border-bottom:1px solid var(--line);background:none;min-height:44px;border-radius:0;padding:0}input:focus-visible{outline:0;border-color:var(--ink)}
 .row{display:grid;grid-template-columns:minmax(0,1fr) 120px 80px;gap:20px;align-items:center;width:100%;padding:11px 0;border-bottom:1px solid var(--line);min-height:48px}.row .m{height:8px;border-radius:0 3px 3px 0;background:var(--on);display:block}.row .v{text-align:end}
 .id{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mute);margin-right:10px}.tag{font-size:13px;color:var(--mute);margin-left:8px}
@@ -38,18 +25,15 @@ input{width:100%;border:0;border-bottom:1px solid var(--line);background:none;mi
 .days{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;height:190px;border-bottom:1px solid var(--line);margin-top:18px}
 .days button{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px;height:100%}.days button:hover,.days [aria-pressed=true]{background:var(--soft)}.days s{display:block;width:min(24px,72%)}.days s:first-of-type{border-radius:4px 4px 0 0}.days em{font-style:normal;font-size:13px;margin-bottom:3px}
 .dl{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;text-align:center;font-size:13px;color:var(--mute);margin-top:6px}
-#flt{position:sticky;top:0;z-index:3;background:var(--ink);color:var(--bg);margin-inline:-14px;padding:0 14px;border-radius:8px;display:flex;gap:4px 18px;align-items:center;flex-wrap:wrap;font-size:14px;min-height:44px}#flt[hidden]{display:none}#flt button{min-height:44px;text-decoration:underline;text-underline-offset:4px}#flt span{margin-right:auto}
-.how p{max-width:74ch;margin-bottom:6px;font-size:14px;color:var(--mute)}
-.by{display:flex;gap:12px;align-items:center;margin-top:36px;font-size:14px;color:var(--mute)}.by svg{width:36px}
-a{color:inherit;text-underline-offset:3px}
+#flt{position:sticky;top:0;z-index:3;background:var(--ink);color:var(--bg);margin-inline:-14px;padding:0 14px;border-radius:12px;display:flex;gap:4px 18px;align-items:center;flex-wrap:wrap;font-size:14px;min-height:44px}#flt[hidden]{display:none}#flt button{min-height:44px;text-decoration:underline;text-underline-offset:4px}#flt span{margin-right:auto}
 @media(max-width:680px){.vs{grid-template-columns:1fr 1fr 1fr}.vs>:first-child,.vs .sb{grid-column:1/-1}.vs>:nth-child(n+3){text-align:start}.row{grid-template-columns:minmax(0,1fr) 72px}.row .m{display:none}.days em{font-size:11px}.parts{flex-direction:column;gap:16px}.parts>div{width:auto!important}}
-@media print{.acts,.seg,.no{display:none!important}:root{color-scheme:light}#flt{position:static;background:none;color:#000;border:1px solid #000}#flt button{display:none}section{break-inside:avoid}#tasks{break-inside:auto}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+@media print{.seg,.no,.go{display:none!important}#flt{position:static;background:none;color:#000;border:1px solid #000}#flt button{display:none}section{break-inside:avoid}#tasks{break-inside:auto}}
 </style>
 </head>
 <body><div class="page">
-<div class="top"><p id="when"></p><div class="acts"><button id="copy">Copy the summary</button><button id="csv">Download CSV</button><button id="print">Print or save PDF</button></div></div>
+<div class="top"><div class="name">Pigment</div><div class="acts"><button id="copy">Copy the summary</button><button id="csv">Download CSV</button><button id="print">Print or save PDF</button></div></div>
+<p id="when"></p>
 <h1 id="head"></h1>
-<svg class="mark" viewBox="0 0 190 14" preserveAspectRatio="none" aria-hidden="true"><path d="M2 8.5C22 4 41 3.6 63 5.2c25 1.800 48 2.900 74 .7 18-1.500 34-3.300 49-1.700 3 .4 2.500 2.200.2 2.700-14 2.800-29 3.500-46 4.300-27 1.300-52 .2-78-.4C41 10.300 23 10.400 5 12c-3.600.3-6-2.500-3-3.500z" fill="currentColor"/></svg>
 <p id="sub"></p><p class="mute">Estimated at list price; a subscription bill will differ.</p>
 <div class="split" id="split"></div><div class="parts" id="parts"></div>
 <section id="openS"><h2 id="openH"></h2><div class="lines" id="open" style="margin-top:12px"></div></section>
@@ -57,13 +41,15 @@ a{color:inherit;text-underline-offset:3px}
 <section id="vsS"><h2 id="vsH"></h2><p class="small mute" id="vsP" style="margin-bottom:12px"></p><div id="vs"></div></section>
 <section id="tasks"><div class="head"><h2>Tasks</h2><div class="seg" role="group" aria-label="Show tasks by"><button data-m="usd" data-f="m1">Cost</button><button data-m="ms" data-f="m2">Time</button></div></div>
 <div class="groups" id="groups"></div><input id="q" class="no" type="search" placeholder="Find a task" aria-label="Find a task"><div id="flt" role="status" hidden></div><div id="list"></div><div id="rest"></div></section>
-<section><h2>Day by day</h2><p class="small mute">Press a day to see its tasks.</p><div class="days" id="days"></div><div class="dl" id="dl"></div></section>
-<section class="how"><h2 style="margin-bottom:10px">How it's counted</h2><div id="how"></div><div class="by"><span id="fig" style="display:flex"></span>Counted by Pigment</div></section>
+<section><h2>Day by day</h2><p class="small mute no">Press a day to see its tasks.</p><div class="days" id="days"></div><div class="dl" id="dl"></div></section>
+<section class="how"><h2 style="margin-bottom:10px">How it's counted</h2><div id="how"></div></section>
+<div class="by">Counted by Pigment</div>
 </div>
 <script type="application/json" id="data">/*DATA*/</script>
 <script>{
 const D=JSON.parse(document.getElementById('data').textContent),$=i=>document.getElementById(i),NONE='No ticket',isS=D.kind==='sprint'
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const hi=(s,w)=>{const i=s.indexOf(w);return i<0?esc(s):esc(s.slice(0,i))+'<span class="hi">'+esc(w)+'</span>'+esc(s.slice(i+w.length))}
 const R=D.rows.map(([day,key,model,usd,n,ms,tok,re])=>({day,key,model,usd,n,ms,tok,re})),sum=(rs,k)=>rs.reduce((a,r)=>a+r[k],0)
 const usd=n=>n>0&&n<.01?'<$0.01':'$'+n.toFixed(2).replace(/\B(?=(\d{3})+\.)/g,','),dur=ms=>{const m=Math.round(ms/6e4),h=m/60|0;return h?h+'h'+(m%60?' '+m%60+'m':''):m+'m'}
 const big=n=>n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?Math.round(n/1e3)+'k':''+n,pl=(n,w)=>n+' '+w+(n===1?'':'s'),pc=(a,b)=>b?Math.round(a/b*100):0
@@ -72,7 +58,7 @@ const mname=id=>{const m=/(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?=$|[-@
 const models=rs=>{const o={};for(const r of rs)if(r.model)o[mname(r.model)]=(o[mname(r.model)]||0)+r.usd;const e=Object.entries(o).sort((a,b)=>b[1]-a[1]),t=sum(rs,'usd');let left=100;return e.length>1?e.map(([m,v],i)=>{const q=i===e.length-1?left:pc(v,t);left-=q;return m+' '+q+'%'}).join(', '):e[0]?e[0][0]:''}
 // ── Tasks of this report, and what went outside them ──
 const own=new Set(D.tasks.map(t=>t.key)),T=D.tasks.map(t=>({...t,rs:R.filter(r=>r.key===t.key)})),onR=R.filter(r=>own.has(r.key)),outR=R.filter(r=>!own.has(r.key))
-const c2=n=>Math.round(n*100)/100,on=c2(sum(onR,'usd')),out=c2(sum(outR,'usd')),all=c2(on+out),done=T.filter(t=>t.isDone),left=T.filter(t=>!t.isDone),other=outR.filter(r=>r.key!==NONE),none=outR.filter(r=>r.key===NONE)
+const c2=n=>Math.round(n*100)/100,all=c2(sum(R,'usd')),on=c2(sum(onR,'usd')),out=c2(all-on),done=T.filter(t=>t.isDone),left=T.filter(t=>!t.isDone),other=outR.filter(r=>r.key!==NONE),none=outR.filter(r=>r.key===NONE)
 const pre=t=>(/^([^:]{2,24}):\s/.exec(t.title)||[])[1],cnt={};for(const t of T){const p=pre(t);if(p)cnt[p]=(cnt[p]||0)+1}
 for(const t of T)t.g=cnt[pre(t)]>1?pre(t)+':':''
 const gs=[...new Set(T.map(t=>t.g))].filter(Boolean).map(g=>[g,sum(T.filter(t=>t.g===g).flatMap(t=>t.rs),'usd')]).sort((a,b)=>b[1]-a[1])
@@ -80,7 +66,7 @@ const S={m:'usd',g:null,bin:null,keys:null,why:'',q:'',open:null,all:false}
 // ── The statement ──
 document.title=D.project+' '+D.name
 $('when').innerHTML=`<b>${esc(D.project)}</b> · ${esc(isS?`${day(D.from,dm)} to ${day(D.to,{...dm,year:'numeric'})}`:D.name)}${D.isOpen?', so far':''}`
-$('head').textContent=`${isS?D.name:D.name.split(' ')[0]} ${D.isOpen?'has cost':'cost'} ${usd(all)} in AI${D.isOpen?' so far':''}`
+$('head').innerHTML=hi(`${isS?D.name:D.name.split(' ')[0]} ${D.isOpen?'has cost':'cost'} ${usd(all)} in AI${D.isOpen?' so far':''}`,usd(all))
 $('sub').textContent=(isS?`${done.length} of ${pl(T.length,'task')} ${done.length===1?'is':'are'} done${D.isOpen?' so far':' by the close'}. `.replace(/(is|are) done by/,(m,a)=>(a==='is'?'was':'were')+' done by'):`${pl(done.length,'task')} finished in ${D.name.split(' ')[0]}. ${left.filter(t=>t.since).length} ${left.filter(t=>t.since).length===1?'is':'are'} in development now. `)+`${dur(sum(R,'ms'))} in Claude Code sessions.`
 const seg=(a,b,h)=>`<i style="width:${h*a}%;background:var(--on)"></i>${b>0?`<i style="width:${h*b}%;background:var(--out)"></i>`:''}`
 $('split').innerHTML=all?seg(on/all,out/all,100):'';const pw=Math.max(34,Math.min(66,pc(on,all)))
@@ -143,8 +129,6 @@ const say=(b,t)=>{const o=b.textContent;b.textContent=t;setTimeout(()=>b.textCon
 $('copy').onclick=async e=>{const b=e.currentTarget,t=[`${D.project}: ${$('head').textContent}.`,$('sub').textContent,'Estimated at list price; a subscription bill will differ.','',`${onName}: ${usd(on)} (${pc(on,all)}%)`,`${isS?'Outside them':'No ticket'}: ${usd(out)} (${100-pc(on,all)}%)`,...(L.length?['',$('openH').textContent+':',...L.map(t=>`- ${t.key} ${t.title}`)]:[]),...(W.length?['','Worth a look:',...W.map(w=>'- '+w[0])]:[])].join('\n');try{await navigator.clipboard.writeText(t);say(b,'Copied')}catch{say(b,"I couldn't copy it")}}
 $('csv').onclick=()=>{const c=v=>{v=String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'},line=(k,t,s,rs)=>[k,t,s,sum(rs,'usd').toFixed(2),Math.round(sum(rs,'ms')/6e4),sum(rs,'n'),models(rs)],x=[['Task','Title','State','Cost (USD, list price)','Session minutes','Prompts','Models'],...T.map(t=>line(t.key,t.title,t.isDone?'done':isS?'not finished':t.since?'open':'',t.rs)),...keysOf(outR).map(k=>line(k,'',isS?'outside the sprint\'s tasks':'no ticket',outR.filter(r=>r.key===k)))].map(r=>r.map(c).join(',')).join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+x],{type:'text/csv'}));a.download=(D.project+'-'+D.name).toLowerCase().replace(/\W+/g,'-')+'.csv';a.click()}
 $('print').onclick=()=>print()
-const G=['......LLLLLL......','......HHHHHH......','......GGGGGG......','...HHHHHHHHHHHH...','....OOOOOOOOOO....','....OOOOOOOOOO....','....OOOOOOBBBO....','..OOOOKKOOBKBOOO..','..OOOOOOOOBBBOOO..','....OOOOOOOOOB....','....OOOOOOOOOOB...','....DDDDDDDDDD.B..','.....O.O..O.O.....','.....O.O..O.O.....'],C={O:'#d97757',D:'#b5603f',K:'#1a1a18',H:'#3b3936',L:'#5a5651',G:'#8b7d6b',B:'#5b7fd4'}
-$('fig').innerHTML='<svg viewBox="2 0 14 14" aria-hidden="true" shape-rendering="crispEdges">'+G.map((r,y)=>[...r].map((c,x)=>C[c]?`<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${C[c]}"/>`:'').join('')).join('')+'</svg>'
 draw()
 }</script>
 </body></html>
