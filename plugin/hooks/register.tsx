@@ -7,10 +7,10 @@ import {
   isLogStatus, jiraStarted, fillPercent, fillText, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd,
 } from './lib'
 import {
-  costsFrom, daysFrom, fillPage, monthFrom, monthName, monthReport, monthSpan, peopleReport, pickSprint, reportAsk,
+  brandPage, comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthName, monthReport, monthSpan, peopleReport, pickSprint, reportAsk,
   sprintReport, sprintSpan, sprintsFrom,
 } from './report'
-import type { DayRow, Period, ReportAsk, ReportData, Span, SprintInfo } from './report'
+import type { DayRow, EvolutionData, Period, ReportAsk, ReportData, Span, SprintInfo, SprintPeriod } from './report'
 import { figureCells, figureSvg } from './figures'
 import type { BranchOwner, JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
 
@@ -589,6 +589,13 @@ async function dayRows($: EngineInterface, c: Ctx, span: Span): Promise<DayRow[]
 
 type Built = { data: ReportData; now: Period; titles: Map<string, string>; info?: SprintInfo }
 
+/** One sprint with everything a report needs: its span, its tasks from Jira and what was spent in it. */
+async function loadSprint($: EngineInterface, c: Ctx, link: JiraLink, sprints: SprintInfo[], s: SprintInfo, now: number): Promise<SprintPeriod> {
+  const span = sprintSpan(sprints, s, now)
+  const [raw, rows] = await Promise.all([jiraSearch($, c, link, `sprint = ${s.id}`, SPRINT_FIELDS), dayRows($, c, span)])
+  return { id: s.id, raw, startDate: s.startDate!, name: s.name, span, issues: raw.map(sprintIssue), rows }
+}
+
 async function buildSprint($: EngineInterface, c: Ctx, which: string): Promise<Built> {
   const now = await $.clock.now()
   const link = await findJira($, c, true)
@@ -606,12 +613,7 @@ async function buildSprint($: EngineInterface, c: Ctx, which: string): Promise<B
   const picked = info
   const start = Date.parse(picked.startDate!)
   const before = sprints.filter(s => s.id !== picked.id && s.completeDate && Date.parse(s.startDate!) < start).slice(-5)
-  const load = async (s: SprintInfo) => {
-    const span = sprintSpan(sprints, s, now)
-    const [raw, rows] = await Promise.all([jiraSearch($, c, link, `sprint = ${s.id}`, SPRINT_FIELDS), dayRows($, c, span)])
-    return { id: s.id, raw, startDate: s.startDate!, name: s.name, span, issues: raw.map(sprintIssue), rows }
-  }
-  const [period, ...earlier] = await Promise.all([load(picked), ...before.map(load)])
+  const [period, ...earlier] = await Promise.all([picked, ...before].map(s => loadSprint($, c, link, sprints, s, now)))
   const titles = new Map(earlier.flatMap(e => e.issues.map(i => [i.key, i.summary ?? ''] as const)))
   return { data: sprintReport(period!, earlier, projectName(c), jiraSite(c, link)), now: period!, titles, info: picked }
 }
@@ -650,13 +652,36 @@ async function buildMonth($: EngineInterface, c: Ctx, which: string): Promise<Bu
   }
 }
 
+/** The last sprints side by side, for the team or with a tab per developer. */
+async function buildEvolution($: EngineInterface, c: Ctx, isPeople: boolean): Promise<EvolutionData> {
+  const now = await $.clock.now()
+  const link = await findJira($, c, true)
+  if (!link?.project) throw new Error(c.jiraWhy || "I need Jira to know each sprint's tasks, and I can't see it in this session.")
+  const sprints = sprintsFrom(await jiraSearch($, c, link, `project = ${quoted(link.project)} AND sprint is not EMPTY AND updated >= -120d ORDER BY updated DESC`, ['customfield_10020']))
+  if (!sprints.length) throw new Error(`I can't see a sprint in ${link.project}, so there's nothing to compare. /pigment month shows a month instead.`)
+  const tasks = c.hasServer
+    ? (await getJson($, `${c.server}/v1/tasks`, { authorization: `Bearer ${c.teamKey}` }).catch(() => { throw new Error("I couldn't reach the team server just now.") })) as TaskCost[]
+    : fromLines(await localLines($, c)).tasks
+  const firstAt = tasks.reduce((n, t) => Math.min(n, t.firstAt ?? Infinity), Infinity)
+  if (!Number.isFinite(firstAt)) throw new Error("I haven't counted anything in this project yet.")
+  const { fit, left } = comparable(sprints, firstAt, now)
+  if (!fit.length) throw new Error("No sprint has been counted from its first day yet. The next one you start will be.")
+  const periods = await Promise.all(fit.map(s => loadSprint($, c, link, sprints, s, now)))
+  return evolutionReport(periods, left, firstAt, projectName(c), jiraSite(c, link), isPeople)
+}
+
 function projectName(c: Ctx): string { return c.root.replace(/\/+$/, '').split('/').pop() || 'Project' }
 function jiraSite(c: Ctx, link: JiraLink): string { return link.kind === 'rest' ? jiraBase(c) : link.url ?? '' }
+
+async function template($: EngineInterface, page: 'sprint' | 'people' | 'evolution'): Promise<string> {
+  const read = (f: string) => $.fs.read(`${$.plugin.root}/report/${f}`)
+  return brandPage(await read(`${page}.html`), await read('brand.css'))
+}
 
 /** Writes the page and the Markdown summary next to each other in `.pigment/sprints/`, and shows them in the sprint view. */
 async function saveReport($: EngineInterface, c: Ctx, b: Built): Promise<string> {
   const page = `${SPRINTS}/${sprintSlug(b.data.name)}.html`
-  await $.fs.write(`${c.root}/${page}`, fillPage(await $.fs.read(`${$.plugin.root}/report/sprint.html`), b.data))
+  await $.fs.write(`${c.root}/${page}`, fillPage(await template($, 'sprint'), b.data))
   if (b.data.kind === 'month') return page
   const cost = new Map(costsFrom(b.now.rows).map(t => [t.ticket, t]))
   const blank = (ticket: string) => ({ ticket, usd: 0, prompts: 0, activeMs: 0, models: {} })
@@ -677,9 +702,21 @@ async function saveReport($: EngineInterface, c: Ctx, b: Built): Promise<string>
 
 /** The per-person page goes in the person's own home folder, readable only by them: names don't belong in the repository. */
 async function savePeople($: EngineInterface, c: Ctx, b: Built): Promise<string> {
-  const html = fillPage(await $.fs.read(`${$.plugin.root}/report/people.html`), peopleReport(b.data, b.now.rows, b.titles))
+  const html = fillPage(await template($, 'people'), peopleReport(b.data, b.now.rows, b.titles))
+  return saveAtHome($, `${sprintSlug(projectName(c))}-${sprintSlug(b.data.name)}-people.html`, html)
+}
+
+/** The evolution page: the team's next to the sprint reports, the one with names at home like the other. */
+async function saveEvolution($: EngineInterface, c: Ctx, d: EvolutionData): Promise<string> {
+  const html = fillPage(await template($, 'evolution'), d)
+  if (d.isPeople) return saveAtHome($, `${sprintSlug(d.project)}-evolution-people.html`, html)
+  const path = `${c.root}/${SPRINTS}/evolution.html`
+  await $.fs.write(path, html)
+  return path
+}
+
+async function saveAtHome($: EngineInterface, file: string, html: string): Promise<string> {
   const home = await $.env.get('HOME')
-  const file = `${sprintSlug(projectName(c))}-${sprintSlug(b.data.name)}-people.html`
   const r = home ? await $.process.run(
     ['sh', '-c', 'umask 077; mkdir -p "$HOME/.pigment/reports" && cat > "$HOME/.pigment/reports/$1"', 'sh', file], { stdin: html },
   ).catch(() => null) : null
@@ -693,13 +730,22 @@ async function openPage($: EngineInterface, path: string): Promise<boolean> {
   return !!r && r.exitCode === 0
 }
 
-/** "/pigment sprint 23", "/pigment sprint 23 people", "/pigment month": builds it, saves it, opens it. Says how it went. */
+async function openedText($: EngineInterface, what: string, path: string): Promise<string> {
+  return (await openPage($, path)) ? `${what} is open in your browser. It's saved in ${path}.` : `${what} is saved in ${path}. I couldn't open it from here.`
+}
+
+/** "/pigment sprint 23", "/pigment sprint 23 people", "/pigment month", "/pigment evolution": builds it, saves it, opens it. Says how it went. */
 async function runReport($: EngineInterface, c: Ctx, ask: ReportAsk): Promise<string> {
   try {
+    if (ask.kind === 'evolution') {
+      if (ask.which && ask.which !== 'team') return 'There are two: /pigment evolution for the team, and /pigment evolution people, with a tab for each developer.'
+      const path = await saveEvolution($, c, await buildEvolution($, c, ask.isPeople))
+      return openedText($, ask.isPeople ? "Each developer's evolution" : "The team's evolution", path)
+    }
     const b = await (ask.kind === 'sprint' ? buildSprint($, c, ask.which) : buildMonth($, c, ask.which))
     const path = ask.isPeople ? await savePeople($, c, b) : `${c.root}/${await saveReport($, c, b)}`
     const what = ask.isPeople ? `Cost by person for ${b.data.name}` : `${b.data.name}${b.data.isOpen ? ' so far' : ''}`
-    return (await openPage($, path)) ? `${what} is open in your browser. It's saved in ${path}.` : `${what} is saved in ${path}. I couldn't open it from here.`
+    return openedText($, what, path)
   } catch (err) {
     return String((err as Error)?.message ?? err).slice(0, 300)
   }
@@ -902,7 +948,7 @@ export const register: Register = (on, options) => {
       storageCard: (c.status === 'unchosen' || c.status === 'cloud-needs-key') && !hidden ? 'ask' : 'hidden',
     }))
 
-    await $.command.register({ name: 'pigment', description: "Show what your work, your task and the sprint cost; manager or developer switches this session's view; sprint 23 opens any sprint's report", argumentHint: 'manager | developer | sprint 23 | sprint 23 people | month' })
+    await $.command.register({ name: 'pigment', description: "Show what your work, your task and the sprint cost; manager or developer switches this session's view; sprint 23 opens any sprint's report; evolution compares the last sprints", argumentHint: 'manager | developer | sprint 23 | sprint 23 people | month | evolution | evolution people' })
     if (isMeasured || c.role === 'manager') void $.ui.open({ id: PANE, title: c.title || paneTitle(c.role, c.root) })
     void checkLogOffer($, c, true).catch(quietly)
     if (c.role === 'manager') startManager($, c, isMeasured)
@@ -926,7 +972,7 @@ export const register: Register = (on, options) => {
       if (asked === 'manager') startManager($, c, w.isMeasured)
       return { text: asked === 'manager' ? 'The sprint view is open, in this session only.' : 'Your work view is open, in this session only.' }
     }
-    if ((e as { args?: string }).args?.trim() && !asked) return { text: 'I know two views, /pigment manager and /pigment developer, and the reports: /pigment sprint 23, /pigment sprint 23 people, /pigment month.' }
+    if ((e as { args?: string }).args?.trim() && !asked) return { text: 'I know two views, /pigment manager and /pigment developer, and the reports: /pigment sprint 23, /pigment sprint 23 people, /pigment month, /pigment evolution, /pigment evolution people.' }
     await $.ui.open({ id: PANE, title: c.title || paneTitle(c.role, c.root) })
     if (c.role === 'manager') {
       if ((await read($, work)).isMeasured) await checkTeam($, c, true)
@@ -1414,6 +1460,8 @@ export const register: Register = (on, options) => {
               {s.source === 'jira' || c.jira || c.hasJira ? <Button key="report-last" label="Last sprint" onPress={() => askReport('sprint last')} /> : null}
               <Button key="report-month" label="This month" onPress={() => askReport('month')} />
               <Button key="report-people" label="By person" onPress={() => askReport(s.name ? 'sprint people' : 'month people')} />
+              {s.source === 'jira' || c.jira || c.hasJira ? <Button key="report-evolution" label="Evolution" onPress={() => askReport('evolution')} /> : null}
+              {s.source === 'jira' || c.jira || c.hasJira ? <Button key="report-evolution-people" label="Evolution by developer" onPress={() => askReport('evolution people')} /> : null}
             </Box>,
             <Text dimColor size="caption">Any sprint, any time: /pigment sprint 23, or /pigment sprint 23 people.</Text>,
           ])}

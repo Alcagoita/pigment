@@ -18,7 +18,7 @@ Two views, picked in `/config` (**View**):
 | `plugin/hooks/register.tsx` | The mod: events, the pane for both views, storage, the team server, Jira |
 | `plugin/hooks/lib.ts` | Pure logic: costs, worked time, signals, Jira parsing, summaries (tested directly) |
 | `plugin/hooks/report.ts` | The reports' numbers: which sprint or month, when its money counts, per-person figures (pure, tested directly) |
-| `plugin/report/` | The report pages: `sprint.html` (a sprint or a month) and `people.html`, self-contained, filled with data as JSON. No names in `sprint.html`'s data |
+| `plugin/report/` | The report pages: `sprint.html` (a sprint or a month), `people.html` and `evolution.html` (the last sprints side by side, for the team or a tab per developer), self-contained, filled with data as JSON. `brand.css` is the look they share (Brush's paper, amber and Geist, font included), put into each page when it's filled. No names in `sprint.html`'s data or the team's evolution |
 | `plugin/hooks/figures.ts` | The pixel figures (manager, developer) as SVG and terminal cells |
 | `plugin/types/index.d.ts` | The state contract (`Work`, `Sprint`, `TaskCost`, …) |
 | `plugin/tests/pigment.test.tsx` | Tests for both views and every flow |

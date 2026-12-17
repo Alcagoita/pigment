@@ -6,28 +6,23 @@
 <meta name="referrer" content="no-referrer">
 <title>Cost by person</title>
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#1b1a18);--soft:light-dark(#f5f4f1,#262421);--ink:light-dark(#1a1a18,#f6f5f2);--mute:light-dark(#66635c,#a8a49b);--line:light-dark(#dddad3,#3a3733)}
-*{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;overflow-x:clip}
-.page{max-width:1080px;margin:auto;padding:clamp(24px,4vw,48px) max(5vw,16px) 56px}
-h1{font-size:clamp(30px,4.6vw,46px);line-height:1.06;letter-spacing:-.025em;font-weight:600;margin:clamp(24px,4vw,44px) 0 14px}
-h2{font-size:24px;letter-spacing:-.01em;font-weight:600;margin:0}p{margin:0}b{font-weight:600}.mute{color:var(--mute)}.small{font-size:14px}
-section{margin-top:clamp(40px,5vw,60px);border-top:1px solid var(--ink);padding-top:16px}
+/*BRAND*/
+section{margin-top:clamp(40px,5vw,60px);border-top:1px solid var(--line);padding-top:20px}
 .figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:16px 24px;margin:16px 0 10px}.figs b{display:block;font-size:22px;line-height:1.25}.figs span{font-size:13px;color:var(--mute)}
-.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}button{font:inherit;font-size:14px;color:inherit;background:none;border:0;padding:0;min-height:44px;cursor:pointer;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:4px}
-:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:4px}
 table{border-collapse:collapse;width:100%;margin-top:14px}th{font-weight:500;font-size:13px;color:var(--mute);text-align:start;padding:6px 14px 6px 0;border-bottom:1px solid var(--line)}td{padding:10px 14px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}.n{text-align:end;white-space:nowrap}td:last-child,th:last-child{padding-right:0}
 .id{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mute);margin-right:10px}
-@media(max-width:680px){.h{display:none}}
-@media print{button{display:none}:root{color-scheme:light}tr{break-inside:avoid}}
+@media(max-width:680px){.h{display:none}td:nth-child(3),th:nth-child(3){padding-right:0}}
+@media print{tr{break-inside:avoid}}
 </style>
 </head>
 <body><div class="page">
-<div class="top"><p id="when"></p><button id="print">Print or save PDF</button></div>
+<div class="top"><div class="name">Pigment</div><div class="acts"><button id="print">Print or save PDF</button></div></div>
+<p id="when"></p>
 <h1 id="head"></h1>
 <p style="max-width:70ch">This is what each person's Claude Code sessions cost, estimated at list price. Tasks differ in size, so a higher cost can simply mean harder work. I can't tell who was most effective: I count cost and tokens, not what the work was worth.</p>
 <div id="people"></div>
 <section><p class="small mute" style="max-width:74ch">In name order. When two people worked on one task, it shows under both, each with their own cost. Done means Jira had the task done in this period. This page is saved on your computer only, outside the project.</p></section>
+<div class="by">Counted by Pigment</div>
 </div>
 <script type="application/json" id="data">/*DATA*/</script>
 <script>{
@@ -36,7 +31,7 @@ const usd=n=>n>0&&n<.01?'<$0.01':'$'+n.toFixed(2).replace(/\B(?=(\d{3})+\.)/g,',
 const mname=id=>{const m=/(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?=$|[-@\[])/i.exec(id);return m?m[1][0].toUpperCase()+m[1].slice(1)+' '+m[2]+(m[3]?'.'+m[3]:''):id}
 const models=(o,t)=>{const n={};for(const[k,v]of Object.entries(o))n[mname(k)]=(n[mname(k)]||0)+v;const e=Object.entries(n).sort((a,b)=>b[1]-a[1]);let left=100;return e.length>1?e.map(([m,v],i)=>{const q=i===e.length-1?left:pc(v,t);left-=q;return m+' '+q+'%'}).join(', '):e[0]?e[0][0]:''}
 const day=(d,o)=>{const[y,m,x]=d.split('-');return new Date(y,m-1,x).toLocaleDateString('en-GB',o)}
-document.title=`Cost by person, ${D.project} ${D.name}`;$('head').textContent='Cost by person · '+D.name
+document.title=`Cost by person, ${D.project} ${D.name}`;$('head').innerHTML='Cost <span class="hi">by person</span> · '+esc(D.name)
 $('when').innerHTML=`<b>${esc(D.project)}</b> · ${day(D.from,{day:'numeric',month:'long'})} to ${day(D.to,{day:'numeric',month:'long',year:'numeric'})}${D.isOpen?', so far':''}`
 $('people').innerHTML=D.people.map(p=>`<section><h2>${esc(p.name)}</h2><div class="figs">${[[p.done,p.done===1?'task done':'tasks done'],[usd(p.usd),'cost'],[big(p.tokens),`tokens, ${pc(p.reused,p.tokens)}% reused`],[dur(p.ms),'in sessions'],[p.prompts,'prompts']].map(([b,l])=>`<div><b>${esc(b)}</b><span>${esc(l)}</span></div>`).join('')}</div><p class="small mute">${esc(models(p.models,p.usd))}${Object.keys(p.models).length?', by cost':''}</p>
 <table><thead><tr><th>Task</th><th>State</th><th class="n">Cost</th><th class="n h">In sessions</th><th class="n h">Prompts</th></tr></thead><tbody>${p.tasks.map(t=>`<tr><td><span class="id">${t.key!==NONE&&D.jira?`<a style="color:inherit" href="${esc(D.jira+encodeURIComponent(t.key))}" target="_blank" rel="noopener noreferrer">${esc(t.key)}</a>`:esc(t.key)}</span>${esc(t.title)}</td><td class="mute">${({done:'done',open:'not finished',other:'not in this sprint'})[t.state]||''}</td><td class="n">${usd(t.usd)}</td><td class="n h">${dur(t.ms)}</td><td class="n h">${t.prompts}</td></tr>`).join('')}</tbody></table></section>`).join('')||'<section><p class="mute">Nothing was counted in this period.</p></section>'
