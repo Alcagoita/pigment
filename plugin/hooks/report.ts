@@ -9,6 +9,8 @@ const DAY_MS = 24 * 3_600_000
 export type DayRow = {
   day: string; ticket: string; model: string; person: string; usd: number; prompts: number
   input: number; output: number; cacheRead: number; cacheWrite: number; activeMs: number
+  /** The part sent once its task had reached Testing; absent from a server older than this. */
+  testingUsd?: number; testingPrompts?: number
 }
 export type SprintInfo = { id: number; name: string; state?: string; startDate?: string; endDate?: string; completeDate?: string | null }
 export type Span = { from: number; to: number; isOpen: boolean }
@@ -102,6 +104,7 @@ export function daysFrom(lines: Line[], span: Span): DayRow[] {
     by.set(k, {
       ...r, usd: r.usd + l.usd, prompts: r.prompts + 1, input: r.input + (l.input ?? 0), output: r.output + (l.output ?? 0),
       cacheRead: r.cacheRead + (l.cacheRead ?? 0), cacheWrite: r.cacheWrite + (l.cacheWrite ?? 0), activeMs: r.activeMs + (l.activeMs ?? 0),
+      ...(l.testing ? { testingUsd: (r.testingUsd ?? 0) + l.usd, testingPrompts: (r.testingPrompts ?? 0) + 1 } : {}),
     })
   }
   return [...by.values()].sort((a, b) => a.day.localeCompare(b.day))
@@ -120,8 +123,8 @@ export type Brief = { name: string; usd: number; on: number; days: number; done?
 export type ReportData = {
   kind: 'sprint' | 'month'; project: string; name: string; isOpen: boolean; from: string; to: string; jira: string
   tasks: ReportTask[]
-  /** day, ticket, model, cost, prompts, worked ms, tokens, tokens reused */
-  rows: [string, string, string, number, number, number, number, number][]
+  /** day, ticket, model, cost, prompts, worked ms, tokens, tokens reused, cost in Testing, prompts in Testing */
+  rows: [string, string, string, number, number, number, number, number, number, number][]
   history: Brief[]
 }
 
@@ -143,8 +146,8 @@ function plainRows(rows: DayRow[]): ReportData['rows'] {
   const by = new Map<string, ReportData['rows'][number]>()
   for (const r of rows) {
     const k = JSON.stringify([r.day, r.ticket, r.model])
-    const x = by.get(k) ?? [r.day, r.ticket, r.model, 0, 0, 0, 0, 0]
-    by.set(k, [x[0], x[1], x[2], x[3] + r.usd, x[4] + r.prompts, x[5] + r.activeMs, x[6] + tokensOf(r), x[7] + r.cacheRead])
+    const x = by.get(k) ?? [r.day, r.ticket, r.model, 0, 0, 0, 0, 0, 0, 0]
+    by.set(k, [x[0], x[1], x[2], x[3] + r.usd, x[4] + r.prompts, x[5] + r.activeMs, x[6] + tokensOf(r), x[7] + r.cacheRead, x[8] + (r.testingUsd ?? 0), x[9] + (r.testingPrompts ?? 0)])
   }
   return [...by.values()]
 }
@@ -272,13 +275,16 @@ export function evolutionReport(periods: SprintPeriod[], left: LeftOut[], firstA
 }
 
 /** One row per task from the day rows: what it cost in the period, whoever worked on it. */
-export function costsFrom(rows: DayRow[]): { ticket: string; usd: number; prompts: number; activeMs: number; models: Record<string, number> }[] {
-  const by = new Map<string, { ticket: string; usd: number; prompts: number; activeMs: number; models: Record<string, number> }>()
+type RowCost = { ticket: string; usd: number; prompts: number; activeMs: number; models: Record<string, number>; modelPrompts: Record<string, number>; testingUsd: number; testingPrompts: number }
+export function costsFrom(rows: DayRow[]): RowCost[] {
+  const by = new Map<string, RowCost>()
   for (const r of rows) {
-    const t = by.get(r.ticket) ?? { ticket: r.ticket, usd: 0, prompts: 0, activeMs: 0, models: {} }
+    const t = by.get(r.ticket) ?? { ticket: r.ticket, usd: 0, prompts: 0, activeMs: 0, models: {}, modelPrompts: {}, testingUsd: 0, testingPrompts: 0 }
     by.set(r.ticket, {
       ...t, usd: t.usd + r.usd, prompts: t.prompts + r.prompts, activeMs: t.activeMs + r.activeMs,
       models: r.model ? { ...t.models, [r.model]: (t.models[r.model] ?? 0) + r.usd } : t.models,
+      modelPrompts: r.model ? { ...t.modelPrompts, [r.model]: (t.modelPrompts[r.model] ?? 0) + r.prompts } : t.modelPrompts,
+      testingUsd: t.testingUsd + (r.testingUsd ?? 0), testingPrompts: t.testingPrompts + (r.testingPrompts ?? 0),
     })
   }
   return [...by.values()]

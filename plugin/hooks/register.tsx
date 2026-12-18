@@ -4,7 +4,7 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
   activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, openQuiet, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, fillPercent, fillText, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd, promptTitle,
+  isLogStatus, jiraStarted, fillPercent, fillText, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd, promptTitle, modelLines,
 } from './lib'
 import {
   brandPage, comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthName, monthReport, monthSpan, peopleReport, pickSprint, reportAsk,
@@ -173,6 +173,14 @@ async function jiraSearch($: EngineInterface, c: Ctx, link: JiraLink, jql: strin
 }
 
 /** When this person's task reaches the logging status (Testing), offer to log their unlogged worked time. */
+/** What the panel shows of a task: its cost, models, prompts and the Testing part. */
+function taskFields(t: TaskCost | undefined): Pick<Work, 'taskUsd' | 'taskModels' | 'taskPrompts' | 'taskTestingUsd' | 'taskTestingPrompts'> {
+  return { taskUsd: t?.usd ?? 0, taskModels: t?.models, taskPrompts: t?.prompts ?? 0, taskTestingUsd: t?.testingUsd ?? 0, taskTestingPrompts: t?.testingPrompts ?? 0 }
+}
+
+/** When I first saw this task in Testing (or done): its prompts from then on are work after the first try. */
+const testingKey = (c: Ctx, ticket: string) => `testing:${c.root}:${ticket}`
+
 async function checkLogOffer($: EngineInterface, c: Ctx, force = false) {
   const w = await read($, work)
   // For the task this session is on, or, between tasks, the last one it worked on: another task moves it on.
@@ -191,6 +199,7 @@ async function checkLogOffer($: EngineInterface, c: Ctx, force = false) {
   } catch { return }
   const name = issue.fields?.status?.name ?? ''
   const ready = isLogStatus(name, issue.fields?.status?.statusCategory?.key, c.o.logOnStatus || 'Testing')
+  if (ready && (await $.store.get(testingKey(c, ticket))) === undefined) await $.store.set(testingKey(c, ticket), now)
   const worked = (await loadLedger($, c)).tasks[ticket]?.activeMs ?? 0
   const logged = Number((await $.store.get(`logged:${c.root}:${ticket}`)) ?? 0)
   const declined = (await $.store.get(declinedKey(c, ticket))) as number | undefined
@@ -511,7 +520,7 @@ async function takeBranch($: EngineInterface, c: Ctx, root: string, ticket: stri
 async function showMovedTask($: EngineInterface, c: Ctx) {
   const l = await loadLedger($, c)
   await update($, work, (x): Work => ({
-    ...x, ticket: c.ticket, heldTicket: undefined, taskUsd: l.tasks[c.ticket]?.usd ?? 0, taskModels: l.tasks[c.ticket]?.models,
+    ...x, ticket: c.ticket, heldTicket: undefined, ...taskFields(l.tasks[c.ticket]),
     logOffer: keepsOffer(x.logOffer?.ticket, c.ticket) ? x.logOffer : undefined,
   }))
 }
@@ -808,7 +817,7 @@ async function doRefresh($: EngineInterface, c: Ctx) {
   if (js && spent) {
     const inSprint = new Map(costsFrom(spent).map(t => [t.ticket, t]))
     const own = new Set(js.issues.map(i => i.key))
-    costs = costs.filter(t => own.has(t.ticket) || inSprint.has(t.ticket)).map(t => ({ ...t, usd: 0, prompts: 0, models: undefined, ...(inSprint.has(t.ticket) ? { usd: inSprint.get(t.ticket)!.usd, prompts: inSprint.get(t.ticket)!.prompts, models: inSprint.get(t.ticket)!.models } : {}) }))
+    costs = costs.filter(t => own.has(t.ticket) || inSprint.has(t.ticket)).map(t => ({ ...t, usd: 0, prompts: 0, models: undefined, modelPrompts: undefined, testingUsd: undefined, testingPrompts: undefined, ...(inSprint.has(t.ticket) ? { usd: inSprint.get(t.ticket)!.usd, prompts: inSprint.get(t.ticket)!.prompts, models: inSprint.get(t.ticket)!.models, modelPrompts: inSprint.get(t.ticket)!.modelPrompts, testingUsd: inSprint.get(t.ticket)!.testingUsd, testingPrompts: inSprint.get(t.ticket)!.testingPrompts } : {}) }))
     others = costs.filter(t => !own.has(t.ticket) && t.ticket !== NO_TICKET)
   }
   const tasks = [...sprintRows(costs, js?.issues ?? null, now), ...others]
@@ -943,7 +952,7 @@ export const register: Register = (on, options) => {
       sessionId: c.sessionId,
       sessionUsd: prev.sessionId === c.sessionId ? prev.sessionUsd : startUsage?.cost?.usd ?? 0,
       contextPercent: prev.sessionId === c.sessionId ? prev.contextPercent : (startUsage ? fillPercent(startUsage.context, c.compactAt) : undefined),
-      isMeasured, folder: c.folder, role: c.role, ticket, heldTicket: c.heldTicket, taskUsd: l.tasks[ticket]?.usd ?? 0, taskModels: l.tasks[ticket]?.models,
+      isMeasured, folder: c.folder, role: c.role, ticket, heldTicket: c.heldTicket, ...taskFields(l.tasks[ticket]),
       storage: c.status, serverUrl: c.server || undefined, waiting,
       storageCard: (c.status === 'unchosen' || c.status === 'cloud-needs-key') && !hidden ? 'ask' : 'hidden',
     }))
@@ -1009,7 +1018,7 @@ export const register: Register = (on, options) => {
       const at = await $.clock.now()
       const l = ticket === w.ticket ? null : await loadLedger($, c)
       await update($, work, x => ({
-        ...x, ticket, heldTicket: c.heldTicket, logOffer: keepsOffer(x.logOffer?.ticket, ticket) ? x.logOffer : undefined, taskUsd: l ? l.tasks[ticket]?.usd ?? 0 : x.taskUsd, taskModels: l ? l.tasks[ticket]?.models : x.taskModels,
+        ...x, ticket, heldTicket: c.heldTicket, logOffer: keepsOffer(x.logOffer?.ticket, ticket) ? x.logOffer : undefined, ...(l ? taskFields(l.tasks[ticket]) : {}),
         // Sent while a turn is running: that turn keeps its start, or what it has spent so far would be lost.
         ...(e.turnId && x.pendingLabel !== undefined
           ? { queued: [...(x.queued ?? []), label] }
@@ -1042,6 +1051,7 @@ export const register: Register = (on, options) => {
       cacheWrite: u?.cache_creation_input_tokens ?? 0,
       contextPercent: fillPercent(now.context, c.compactAt),
       ...(u?.model ? { model: u.model } : {}),
+      ...((await $.store.get(testingKey(c, w.ticket))) !== undefined && w.ticket !== NO_TICKET ? { testing: true as const } : {}),
     }
     const l = addPrompt(await loadLedger($, c), row, c.sessionId, c.person, total)
     await $.store.set(ledgerKey(c), prune(l, row.at))
@@ -1051,7 +1061,7 @@ export const register: Register = (on, options) => {
     const before = signalsFor(w)
     await update($, work, x => {
       const updated: Work = {
-        ...x, sessionUsd: total, taskUsd: l.tasks[row.ticket]?.usd ?? x.taskUsd, taskModels: l.tasks[row.ticket]?.models,
+        ...x, sessionUsd: total, ...taskFields(l.tasks[row.ticket]),
         hasUnknownPrice: now.cost?.hasUnknownPrice === true, contextPercent: fillPercent(now.context, c.compactAt),
         prompts: [...x.prompts, row].slice(-200), lastEndAt: endAt,
         // A queued prompt may run next as a turn of its own, with no new submit. If it was read inside this turn, the next prompt replaces it.
@@ -1161,7 +1171,7 @@ export const register: Register = (on, options) => {
           <Text dimColor>{label}</Text>
           <Text size="heading" weight="semibold" tabular>{value}</Text>
         </Box>
-        {note && <Text dimColor size="footnote">{note}</Text>}
+        {note && note.split('\n').map((n, i) => <Text key={String(i)} dimColor size="footnote">{n}</Text>)}
       </Box>
     )
     const item = (left: string, right: string, opts: { note?: string; isMono?: boolean; strong?: boolean; bar?: JSX.Element | null } = {}) => (
@@ -1321,6 +1331,8 @@ export const register: Register = (on, options) => {
     const footnotes = (lines: string[]) => (
       <Box flexDirection="column" gap={1}>{lines.map(l => <Text dimColor size="caption">{l}</Text>)}</Box>
     )
+    /** "10 prompts · $5.80" */
+    const partText = (n: number, v: number) => `${n} ${n === 1 ? 'prompt' : 'prompts'} · ${usd(Math.max(0, v))}`
     const ESTIMATE = "An estimate at list price. On a plan, it's what it would cost, not what you pay."
 
     // The offer to log worked time in Jira: for anyone doing a task, the manager included.
@@ -1408,7 +1420,7 @@ export const register: Register = (on, options) => {
           {stack([
             teamCard,
             <Box flexDirection="column" gap={1}>
-            {figure(title, usd(s.total))}
+            {figure(title, usd(s.total), modelLines(s.tasks).join('\n') || null)}
             {s.summary ? card([
               <Text weight="semibold">{s.summary.hasEnded ? `${s.summary.name} has ended` : `${s.summary.name} so far`}</Text>,
               <Text tabular>{usd(s.summary.usd)} · {s.summary.prompts} prompts · {duration(s.summary.activeMs)} worked</Text>,
@@ -1510,7 +1522,12 @@ export const register: Register = (on, options) => {
             ? (w.heldTicket
               ? `Another session is open in this folder, so I can't tell whose ${w.heldTicket} is and I'm keeping this one apart. If it's yours, run git switch with its branch in this session.`
               : "This branch isn't named after a ticket, so I'm keeping it apart.")
-            : modelsText(w.taskModels) || null),
+            : [modelsText(w.taskModels), w.taskPrompts ? `${w.taskPrompts} ${w.taskPrompts === 1 ? 'prompt' : 'prompts'}` : ''].filter(Boolean).join(' · ') || null),
+          // The task in two parts, once it has reached Testing: the first try, and the work after it.
+          w.ticket !== NO_TICKET && w.taskTestingPrompts ? section([
+            item('To build it', partText((w.taskPrompts ?? 0) - w.taskTestingPrompts, w.taskUsd - (w.taskTestingUsd ?? 0))),
+            item('In Testing', partText(w.taskTestingPrompts, w.taskTestingUsd ?? 0)),
+          ]) : null,
           sessionSection(sessionNote),
         ])}
         {w.storage === 'cloud' && w.waiting > 0 && <Text dimColor size="caption">{w.waiting} waiting to reach the team server. I'll keep trying.</Text>}

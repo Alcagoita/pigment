@@ -1,11 +1,11 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { promptTitle, activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, withPigment, REMINDER_COMMAND, shareRequest, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { modelLines, fromLines, promptTitle, activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, withPigment, REMINDER_COMMAND, shareRequest, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
 import { comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthReport, monthSpan, peopleReport, pickSprint, reportAsk, sprintReport, sprintSpan, sprintsFrom } from '../hooks/report'
 import type { DayRow, SprintInfo } from '../hooks/report'
-import type { PromptCost } from '../types'
+import type { Ledger, PromptCost } from '../types'
 
 const pane = (title: string) => ({
   plugin: 'pigment',
@@ -131,7 +131,8 @@ test('Your work: this prompt, this task and this session', async ($, on) => {
     expect((await ui.find({ type: 'Text', text: /^\$0\.62$/ }))?.text).toBe('$0.62')
     expect(await ui.find({ type: 'Button', key: 'optimize' })).toBeFalsy()
     expect(await ui.find({ type: 'Text', text: /^Opus 5\.5 · 400 written · 90k read from memory$/ })).toBeTruthy()
-    expect(await ui.find({ type: 'Text', text: /^Opus 5\.5$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^Opus 5\.5 · 1 prompt$/ })).toBeTruthy()
+    expect(await ui.find({ type: 'Text', text: /^In Testing$/ })).toBeFalsy()
     await ui.unmount()
   }
 })
@@ -1492,4 +1493,50 @@ test('a task in Testing, through the connector: offer, then log the time with no
   expect(JSON.parse(log!.slice(log!.indexOf('{')))).toMatchObject({ cloudId: 'cloud-1', issueIdOrKey: 'KAN-045', timeSpent: '5h' })
   expect(store.get('logged:/work/app:KAN-045')).toBe(5 * 3_600_000)
   await ui.unmount()
+})
+
+test('once its task reaches Testing, prompts count apart: to build it, in Testing, and the total', async ($, on) => {
+  const cost = { usd: 0, percent: 10 }
+  const posts: string[] = []
+  const store = engine(on, 'KAN-045-invite', cost, new Map(), posts, { now: Date.UTC(2026, 10, 21, 18), mcp: {
+    server: 'claude.ai Atlassian',
+    call: (tool, args) => tool === 'getAccessibleAtlassianResources' ? [{ id: 'cloud-1', url: 'https://team.atlassian.net' }]
+      : args.jql === 'key = KAN-045' ? { issues: { nodes: [{ key: 'KAN-045', fields: { status: { name: 'Testing', statusCategory: { key: 'indeterminate' } } } }] } }
+      : { issues: { nodes: [] } },
+  } })
+  store.set('migrated:/work/app', true)
+  store.set('ledger:/work/app', { tasks: { 'KAN-045': { ticket: 'KAN-045', usd: 4, prompts: 10, lastAt: 0, activeMs: 3_600_000 } }, sessions: {} })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  const first = await $.ui.mount({ ...pane('Pigment · Your work'), surface: 'desktop' })
+  expect(await first.find({ type: 'Text', text: /^KAN-045 is in Testing$/ })).toBeTruthy()
+  expect(await first.find({ type: 'Text', text: /^In Testing$/ })).toBeFalsy()
+  await first.unmount()
+  expect(store.get('testing:/work/app:KAN-045')).toBeTruthy()
+  await $.prompt.submit({ text: 'The invite link opens the wrong screen' } as never)
+  cost.usd = 1.5
+  await $.turn.complete(finish)
+
+  const t = (store.get('ledger:/work/app') as Ledger).tasks['KAN-045']!
+  expect([t.usd, t.prompts, t.testingUsd, t.testingPrompts]).toEqual([5.5, 11, 1.5, 1])
+  const ui = await $.ui.mount({ ...pane('Pigment · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Opus 5\.5 · 11 prompts$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^To build it$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^10 prompts · \$4\.00$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^In Testing$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^1 prompt · \$1\.50$/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('prompts by model; the Testing part reaches the files and the report rows', () => {
+  expect(modelLines([
+    { ticket: 'A-1', usd: 9, prompts: 4, lastAt: 0, models: { 'claude-opus-5-5': 8, 'claude-sonnet-5-5': 1 }, modelPrompts: { 'claude-opus-5-5': 3, 'claude-sonnet-5-5': 1 } },
+    { ticket: 'A-2', usd: 2, prompts: 2, lastAt: 0, models: { 'claude-opus-5-5': 2 }, modelPrompts: { 'claude-opus-5-5': 2 } },
+  ])).toEqual(['Opus 5.5 · 5 prompts · $10.00', 'Sonnet 5.5 · 1 prompt · $1.00'])
+  const base = { session: 's', person: 'Ana', ticket: 'A-1', input: 0, output: 0, cacheRead: 0, cacheWrite: 0, activeMs: 0, model: 'claude-opus-5-5' }
+  const lines = [{ ...base, at: 1, usd: 2 }, { ...base, at: 2, usd: 3, testing: true as const }]
+  const task = fromLines(lines).tasks[0]!
+  expect([task.prompts, task.testingPrompts, task.testingUsd]).toEqual([2, 1, 3])
+  const rows = daysFrom(lines, { from: 0, to: 10, isOpen: false })
+  expect(rows.reduce((n, r) => n + (r.testingPrompts ?? 0), 0)).toBe(1)
+  expect(costsFrom(rows)[0]).toMatchObject({ prompts: 2, testingPrompts: 1, testingUsd: 3, modelPrompts: { 'claude-opus-5-5': 2 } })
 })

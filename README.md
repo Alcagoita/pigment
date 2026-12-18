@@ -39,7 +39,7 @@ The default for new sessions is in `/config`, under Pigment (**View**). `/pigmen
 
 **Your work** (developer)
 - **This prompt** — what the last prompt cost, tokens written and read from memory
-- **This task · KAN-55** — every session on that ticket together
+- **This task · KAN-55** — every session on that ticket together, with its prompts; once the task reaches Testing, split into **To build it** and **In Testing**
 - **This session** — the running total, and how long the conversation has grown
 - **Earlier prompts** — newest first
 - **Log your time** — when your task reaches **Testing** in Jira (or Done), Pigment offers: *"KAN-55 is in Testing. Log the 5h 10m you worked on it in Jira?"* Press **Log it in Jira** and it adds a worklog; press **Not now** and nothing is sent. Only your own worked time, never logged twice: review fixes after logging get their own offer for the extra time. The offer stays after you switch back to `develop`, until you start the next task, so time on a finished task can still be logged. Uses your Jira connection (below); the status is a setting (**Log time at status**).
@@ -81,7 +81,7 @@ The first time Pigment runs in a project, it asks: **"Where should I keep the nu
 
 Until you choose, Pigment keeps counting and holds the numbers until they have a place, so nothing is lost. The choice is written to `.pigment/config.json` in the project — never a key, only where the numbers go — so everyone who opens the project finds the same answer.
 
-Only numbers are ever stored: the ticket, the session, a display name, cost and token counts. Never prompts, answers or code.
+Only numbers are ever stored: the ticket, the session, a display name, cost and token counts, and whether the task was already in Testing. Never prompts, answers or code.
 
 ## Solo setup
 
@@ -102,7 +102,7 @@ Whoever sets up the project does this once.
 4. Nothing to do for the key on this computer: Pigment finds the one the setup saved and connects by itself. For the sprint list, nothing either if Claude Code has the Atlassian connector signed in; otherwise add the Jira site, project key, email and API token in `/config` under Pigment.
 5. Share the team key with each developer privately: **Copy the team key** in the sprint view copies it without showing it, for a password manager or a direct message. Never the repository or a public channel.
 
-**Updating the team server.** When a Pigment release adds something to the server (0.20.0 counts by day, which the reports need), run the setup line again from an up-to-date clone: `plugin/server/setup.sh --project /path/to/your/project`. It finds the database and the saved team key, keeps both, and deploys the new server. Until then, the reports say the server needs an update.
+**Updating the team server.** When a Pigment release adds something to the server (0.20.0 counts by day, which the reports need; 0.22.0 keeps the In Testing part of each task), run the setup line again from an up-to-date clone: `plugin/server/setup.sh --project /path/to/your/project`. It finds the database and the saved team key, keeps both, and deploys the new server. Until then, the reports say the server needs an update.
 
 ## Developer setup (joining a team)
 

@@ -2,9 +2,11 @@
 // person's display name, cost and token counts. Never prompts, answers or code.
 //
 // Every request needs `Authorization: Bearer <TEAM_KEY>` (a Worker secret).
-//   POST /v1/prompt     {session, person, ticket, usd, input, output, cacheRead, cacheWrite, activeMs, model}
+//   POST /v1/prompt     {session, person, ticket, usd, input, output, cacheRead, cacheWrite, activeMs, model, testing?}
+//                          testing: true once the task had reached Testing; every total below also gives that part
+//                          (testingUsd, testingPrompts)
 //   POST /v1/heartbeat  {session, person, ticket, usd, model?, ended?}   ended: the session closed
-//   GET  /v1/tasks      -> [{ticket, usd, prompts, firstAt, lastAt, activeMs, models: {model: usd}}]   (all tasks; the mod picks the sprint's)
+//   GET  /v1/tasks      -> [{ticket, usd, prompts, firstAt, lastAt, activeMs, testingUsd, testingPrompts, models: {model: usd}, modelPrompts: {model: n}}]   (all tasks; the mod picks the sprint's)
 //   GET  /v1/live       -> [{session, person, ticket, usd, lastAt, model}] open sessions seen in the last 12 hours
 //   GET  /v1/days?from&to&tz -> [{day, ticket, model, person, usd, prompts, input, output, cacheRead, cacheWrite, activeMs}]
 //                          what was spent between two moments (ms), by local day (tz: minutes ahead of UTC); for the reports
@@ -21,6 +23,7 @@ const json = (body, status = 200) => Response.json(body, { status })
 const COLUMNS = [
   "ALTER TABLE prompts ADD COLUMN model TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE prompts ADD COLUMN testing INTEGER NOT NULL DEFAULT 0',
 ]
 let isReady = false
 async function ensureColumns(db) {
@@ -58,9 +61,9 @@ export async function handle(request, env, now = Date.now()) {
 
     if (url.pathname === '/v1/prompt') {
       await env.DB.prepare(
-        'INSERT INTO prompts (at, session, person, ticket, usd, input, output, cache_read, cache_write, active_ms, model) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)'
+        'INSERT INTO prompts (at, session, person, ticket, usd, input, output, cache_read, cache_write, active_ms, model, testing) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)'
       ).bind(at, session, person, ticket, usd, num(b.input, MAX.tokens), num(b.output, MAX.tokens),
-        num(b.cacheRead, MAX.tokens), num(b.cacheWrite, MAX.tokens), num(b.activeMs, MAX_ACTIVE_MS), model ?? '').run()
+        num(b.cacheRead, MAX.tokens), num(b.cacheWrite, MAX.tokens), num(b.activeMs, MAX_ACTIVE_MS), model ?? '', b.testing === true ? 1 : 0).run()
     }
     // The session row: its running cost (heartbeat) or its total after a prompt.
     const isBeat = url.pathname === '/v1/heartbeat'
@@ -78,14 +81,17 @@ export async function handle(request, env, now = Date.now()) {
 
   if (request.method === 'GET' && url.pathname === '/v1/tasks') {
     const { results } = await env.DB.prepare(
-      'SELECT ticket, SUM(usd) AS usd, COUNT(*) AS prompts, MIN(at) AS firstAt, MAX(at) AS lastAt, SUM(active_ms) AS activeMs FROM prompts GROUP BY ticket'
+      'SELECT ticket, SUM(usd) AS usd, COUNT(*) AS prompts, MIN(at) AS firstAt, MAX(at) AS lastAt, SUM(active_ms) AS activeMs, SUM(CASE WHEN testing = 1 THEN usd ELSE 0 END) AS testingUsd, SUM(testing) AS testingPrompts FROM prompts GROUP BY ticket'
     ).all()
     const byModel = await env.DB.prepare(
-      "SELECT ticket, model, SUM(usd) AS usd FROM prompts WHERE model <> '' GROUP BY ticket, model"
+      "SELECT ticket, model, SUM(usd) AS usd, COUNT(*) AS prompts FROM prompts WHERE model <> '' GROUP BY ticket, model"
     ).all()
-    const models = new Map()
-    for (const r of byModel.results) models.set(r.ticket, { ...models.get(r.ticket), [r.model]: r.usd })
-    return json(results.map(t => ({ ...t, models: models.get(t.ticket) ?? {} })))
+    const models = new Map(), counts = new Map()
+    for (const r of byModel.results) {
+      models.set(r.ticket, { ...models.get(r.ticket), [r.model]: r.usd })
+      counts.set(r.ticket, { ...counts.get(r.ticket), [r.model]: r.prompts })
+    }
+    return json(results.map(t => ({ ...t, models: models.get(t.ticket) ?? {}, modelPrompts: counts.get(t.ticket) ?? {} })))
   }
 
   if (request.method === 'GET' && url.pathname === '/v1/days') {
@@ -94,7 +100,8 @@ export async function handle(request, env, now = Date.now()) {
     if (!(from >= 0) || !(to > from) || !(Math.abs(tz) <= 14 * 60)) return json({ error: 'from, to and tz are needed' }, 400)
     const { results } = await env.DB.prepare(
       `SELECT date((at + ?3) / 1000, 'unixepoch') AS day, ticket, model, person, SUM(usd) AS usd, COUNT(*) AS prompts,
-         SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cacheRead, SUM(cache_write) AS cacheWrite, SUM(active_ms) AS activeMs
+         SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cacheRead, SUM(cache_write) AS cacheWrite, SUM(active_ms) AS activeMs,
+         SUM(CASE WHEN testing = 1 THEN usd ELSE 0 END) AS testingUsd, SUM(testing) AS testingPrompts
        FROM prompts WHERE at >= ?1 AND at < ?2 GROUP BY day, ticket, model, person ORDER BY day`
     ).bind(from, to, tz * 60_000).all()
     return json(results)
@@ -103,7 +110,8 @@ export async function handle(request, env, now = Date.now()) {
   if (request.method === 'GET' && url.pathname === '/v1/people') {
     const { results } = await env.DB.prepare(
       `SELECT person, ticket, model, SUM(usd) AS usd, COUNT(*) AS prompts, SUM(input) AS input, SUM(output) AS output,
-         SUM(cache_read) AS cacheRead, SUM(cache_write) AS cacheWrite, SUM(active_ms) AS activeMs
+         SUM(cache_read) AS cacheRead, SUM(cache_write) AS cacheWrite, SUM(active_ms) AS activeMs,
+         SUM(CASE WHEN testing = 1 THEN usd ELSE 0 END) AS testingUsd, SUM(testing) AS testingPrompts
        FROM prompts GROUP BY person, ticket, model`
     ).all()
     return json(results)
