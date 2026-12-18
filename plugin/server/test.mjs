@@ -78,6 +78,17 @@ assert.equal(ahead[0].day, new Date(T0 + 14 * 3_600_000).toISOString().slice(0, 
 assert.equal((await handle(req('GET', '/v1/days?from=5&to=1&tz=0'), env, T0)).status, 400)
 assert.equal((await handle(req('GET', '/v1/days?from=0&to=1&tz=0', null, 'wrong'), env, T0)).status, 401)
 
+// Prompts sent once a task reached Testing: kept apart in every total.
+await handle(req('POST', '/v1/prompt', { ...p('s4', 'Ana', 'KAN-99', 2), testing: true }), env, T0 + 20)
+await handle(req('POST', '/v1/prompt', { ...p('s4', 'Ana', 'KAN-99', 5), testing: 'yes' }), env, T0 + 21) // only true counts
+const k99 = (await (await handle(req('GET', '/v1/tasks'), env, T0 + 22)).json()).find(t => t.ticket === 'KAN-99')
+assert.deepEqual([k99.usd, k99.prompts, k99.testingUsd, k99.testingPrompts], [7, 2, 2, 1])
+assert.deepEqual(k99.modelPrompts, { 'claude-opus-5-5': 2 }, 'prompts by model')
+const d99 = (await (await handle(req('GET', `/v1/days?from=${T0 + 20}&to=${T0 + 22}&tz=0`), env, T0 + 22)).json())[0]
+assert.deepEqual([d99.prompts, d99.testingUsd, d99.testingPrompts], [2, 2, 1])
+const p99 = (await (await handle(req('GET', '/v1/people'), env, T0 + 22)).json()).find(r => r.ticket === 'KAN-99')
+assert.deepEqual([p99.testingUsd, p99.testingPrompts], [2, 1])
+
 const cols = db.prepare("SELECT name FROM pragma_table_info('prompts')").all().map(r => r.name)
 assert.ok(!cols.includes('label') && !cols.includes('text'), 'no prompt text is stored')
 assert.equal((await handle(req('POST', '/v1/prompt', { person: 'x' }), env, T0)).status, 400)

@@ -172,11 +172,34 @@ export function addModel(models: Record<string, number> | undefined, model: stri
   return { ...models, [model]: (models?.[model] ?? 0) + usd }
 }
 
-export function addPrompt(l: Ledger, row: PromptCost, session: string, person: string, sessionUsd: number): Ledger {
-  const t = l.tasks[row.ticket] ?? { ticket: row.ticket, usd: 0, prompts: 0, lastAt: 0 }
-  const models = addModel(t.models, row.model, row.usd)
+/** One more prompt on a task: its cost, its model's share, and the Testing part. */
+export function countPrompt(t: TaskCost, usd: number, model: string | undefined, isTesting: boolean | undefined): TaskCost {
+  const models = addModel(t.models, model, usd)
+  const modelPrompts = addModel(t.modelPrompts, model, 1)
   return {
-    tasks: { ...l.tasks, [row.ticket]: { ...t, usd: t.usd + row.usd, prompts: t.prompts + 1, lastAt: row.at, firstAt: t.firstAt ?? row.at, activeMs: (t.activeMs ?? 0) + row.activeMs, ...(models ? { models } : {}) } },
+    ...t, usd: t.usd + usd, prompts: t.prompts + 1,
+    ...(models ? { models } : {}), ...(modelPrompts ? { modelPrompts } : {}),
+    ...(isTesting ? { testingUsd: (t.testingUsd ?? 0) + usd, testingPrompts: (t.testingPrompts ?? 0) + 1 } : {}),
+  }
+}
+
+/** "Opus 5.5 · 310 prompts · $92.10", one line per model, the costliest first, over the given tasks. */
+export function modelLines(tasks: TaskCost[]): string[] {
+  const by = new Map<string, { usd: number; prompts: number }>()
+  for (const t of tasks) {
+    for (const [id, v] of Object.entries(t.models ?? {})) {
+      const m = by.get(modelName(id)) ?? { usd: 0, prompts: 0 }
+      by.set(modelName(id), { usd: m.usd + v, prompts: m.prompts + (t.modelPrompts?.[id] ?? 0) })
+    }
+  }
+  return [...by.entries()].sort((a, b) => b[1].usd - a[1].usd || a[0].localeCompare(b[0]))
+    .map(([name, m]) => [name, m.prompts ? `${m.prompts} ${m.prompts === 1 ? 'prompt' : 'prompts'}` : '', usd(m.usd)].filter(Boolean).join(' · '))
+}
+
+export function addPrompt(l: Ledger, row: PromptCost, session: string, person: string, sessionUsd: number): Ledger {
+  const t = countPrompt(l.tasks[row.ticket] ?? { ticket: row.ticket, usd: 0, prompts: 0, lastAt: 0 }, row.usd, row.model, row.testing)
+  return {
+    tasks: { ...l.tasks, [row.ticket]: { ...t, lastAt: row.at, firstAt: t.firstAt ?? row.at, activeMs: (t.activeMs ?? 0) + row.activeMs } },
     sessions: { ...l.sessions, [session]: { session, person, ticket: row.ticket, usd: sessionUsd, lastAt: row.at, ...(row.model ? { model: row.model } : {}) } },
   }
 }
@@ -351,6 +374,8 @@ export type Line = {
   input: number; output: number; cacheRead: number; cacheWrite: number
   activeMs: number
   model?: string
+  /** Sent once its task had reached Testing. */
+  testing?: true
 }
 
 export function toLine(row: PromptCost, session: string, person: string): Line {
@@ -359,6 +384,7 @@ export function toLine(row: PromptCost, session: string, person: string): Line {
     input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite,
     activeMs: row.activeMs,
     ...(row.model ? { model: row.model } : {}),
+    ...(row.testing ? { testing: true as const } : {}),
   }
 }
 
@@ -384,9 +410,8 @@ export function fromLines(lines: Line[]): { tasks: TaskCost[]; sessions: LiveSes
   const tasks = new Map<string, TaskCost>()
   const sessions = new Map<string, LiveSession>()
   for (const l of lines) {
-    const t = tasks.get(l.ticket) ?? { ticket: l.ticket, usd: 0, prompts: 0, lastAt: 0 }
-    const models = addModel(t.models, l.model, l.usd)
-    tasks.set(l.ticket, { ...t, usd: t.usd + l.usd, prompts: t.prompts + 1, lastAt: Math.max(t.lastAt, l.at), firstAt: Math.min(t.firstAt ?? l.at, l.at), activeMs: (t.activeMs ?? 0) + (l.activeMs ?? 0), ...(models ? { models } : {}) })
+    const t = countPrompt(tasks.get(l.ticket) ?? { ticket: l.ticket, usd: 0, prompts: 0, lastAt: 0 }, l.usd, l.model, l.testing)
+    tasks.set(l.ticket, { ...t, lastAt: Math.max(t.lastAt, l.at), firstAt: Math.min(t.firstAt ?? l.at, l.at), activeMs: (t.activeMs ?? 0) + (l.activeMs ?? 0) })
     const s = sessions.get(l.session) ?? { session: l.session, person: l.person, ticket: l.ticket, usd: 0, lastAt: 0 }
     const isLatest = l.at >= s.lastAt
     sessions.set(l.session, { ...s, ticket: isLatest ? l.ticket : s.ticket, usd: s.usd + l.usd, lastAt: Math.max(s.lastAt, l.at), ...(isLatest && l.model ? { model: l.model } : {}) })

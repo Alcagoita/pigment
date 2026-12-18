@@ -9,6 +9,8 @@ export type PromptCost = {
   cacheRead: number
   cacheWrite: number
   contextPercent?: number
+  /** Sent once its task had reached Testing: work after the first try. */
+  testing?: true
   /** The model that answered it (the main conversation's; a subagent's cost is counted here too). */
   model?: string
   /** Time actually worked for this prompt: the turn itself, plus reading and thinking before it (up to IDLE_MS). */
@@ -32,6 +34,10 @@ export type Work = {
   heldTicket?: string
   /** This task's cost by model, on this computer. */
   taskModels?: Record<string, number>
+  /** This task's prompts, and the part sent once it had reached Testing. */
+  taskPrompts?: number
+  taskTestingUsd?: number
+  taskTestingPrompts?: number
   hasUnknownPrice: boolean
   contextPercent?: number
   prompts: PromptCost[]
@@ -91,6 +97,11 @@ export type TaskCost = {
   ticket: string; summary?: string; usd: number; prompts: number; lastAt: number
   /** Cost by model; absent from a server that doesn't keep models yet. */
   models?: Record<string, number>
+  /** Prompts by model. */
+  modelPrompts?: Record<string, number>
+  /** The part sent once the task had reached Testing. */
+  testingUsd?: number
+  testingPrompts?: number
   /** First prompt Pigment counted on this ticket. */
   firstAt?: number
   /** Time worked on this ticket in sessions, summed across people and days. */

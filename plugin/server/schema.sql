@@ -11,7 +11,9 @@ CREATE TABLE IF NOT EXISTS prompts (
   cache_read INTEGER NOT NULL DEFAULT 0,
   cache_write INTEGER NOT NULL DEFAULT 0,
   active_ms INTEGER NOT NULL DEFAULT 0,
-  model TEXT NOT NULL DEFAULT ''
+  model TEXT NOT NULL DEFAULT '',
+  -- 1: sent once its task had reached Testing
+  testing INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS prompts_ticket ON prompts (ticket);
 
