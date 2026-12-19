@@ -415,22 +415,56 @@ async function migrate($: EngineInterface, c: Ctx) {
 
 /** "Just on this computer": a shared config saying so, and a .gitignore that keeps the numbers out of git. */
 /** "Set it up": the team server on the person's own Cloudflare account, with the script Pigment ships. They only log in. */
-async function setupCloud($: EngineInterface, c: Ctx) {
-  const fail = (setupError: string) => update($, work, (x): Work => ({ ...x, storageCard: 'cloud-failed', setupError }))
+/**
+ * Runs the server setup Pigment ships: it creates the team server, or, when the project has one, finds its
+ * database and team key, keeps both, and deploys the newer server. Says why it stopped, or nothing when it worked.
+ */
+async function runSetup($: EngineInterface, c: Ctx, button: string, busy: () => Promise<unknown>): Promise<string | null> {
   const node = await $.process.run(['sh', '-c', 'command -v npx']).catch(() => null)
-  if (!node || node.exitCode !== 0) return fail('Node.js is needed first, from nodejs.org. Install it, then press Set it up again.')
-  await update($, work, (x): Work => ({ ...x, storageCard: 'cloud-busy', setupError: undefined }))
+  if (!node || node.exitCode !== 0) return `Node.js is needed first, from nodejs.org. Install it, then press ${button} again.`
+  await busy()
   const r = await $.process.run(['bash', `${$.plugin.root}/server/setup.sh`, '--project', c.root], { timeoutMs: 10 * 60_000 }).catch(() => null)
-  if (!r) return fail("It took longer than ten minutes, so I stopped. Press Set it up to carry on from where it got to.")
+  if (!r) return `It took longer than ten minutes, so I stopped. Press ${button} to carry on from where it got to.`
   if (r.exitCode !== 0) {
     const why = (r.stderr || r.stdout).trim().split('\n').filter(Boolean).pop() ?? ''
-    return fail(why.slice(0, 200) || 'The setup stopped without saying why.')
+    return why.slice(0, 200) || 'The setup stopped without saying why.'
   }
+  return null
+}
+
+async function setupCloud($: EngineInterface, c: Ctx) {
+  const why = await runSetup($, c, 'Set it up', () => update($, work, (x): Work => ({ ...x, storageCard: 'cloud-busy', setupError: undefined })))
+  if (why !== null) return update($, work, (x): Work => ({ ...x, storageCard: 'cloud-failed', setupError: why }))
   await loadConfig($, c)
   const left = await flush($, c)
   await update($, work, (x): Work => ({ ...x, storage: c.status, waiting: left, storageCard: 'cloud-done', setupError: undefined, serverUrl: c.server || undefined }))
   void checkTeam($, c, true).catch(quietly)
   if (c.role === 'manager') void refreshSprint($, c).catch(quietly)
+}
+
+const serverLaterKey = (c: Ctx) => `serverLater:${c.root}`
+
+/**
+ * The team server answered that it doesn't know a newer request: offer the update in the panel. A report
+ * asking shows it even after "Not now"; the sprint view's own refresh doesn't bring it back.
+ */
+async function serverIsOld($: EngineInterface, c: Ctx, isAsked: boolean) {
+  if (!isAsked && (await $.store.get(serverLaterKey(c)))) return
+  await update($, work, (x): Work => (x.serverCard === 'busy' ? x : { ...x, serverCard: 'old', serverError: undefined }))
+}
+
+/** "Update the server": the same setup, which keeps the database and the team key and deploys the newer server. */
+async function updateServer($: EngineInterface, c: Ctx) {
+  const why = await runSetup($, c, 'Try again', () => update($, work, (x): Work => ({ ...x, serverCard: 'busy', serverError: undefined })))
+  if (why !== null) return update($, work, (x): Work => ({ ...x, serverCard: 'failed', serverError: why }))
+  await $.store.set(serverLaterKey(c), false)
+  await update($, work, (x): Work => ({ ...x, serverCard: 'done', serverError: undefined }))
+  if (c.role === 'manager') void refreshSprint($, c).catch(quietly)
+}
+
+async function serverLater($: EngineInterface, c: Ctx) {
+  await $.store.set(serverLaterKey(c), true)
+  await update($, work, (x): Work => ({ ...x, serverCard: undefined, serverError: undefined }))
 }
 
 /** Puts Pigment in the project's shared `.claude/settings.json` (the install offer and the reminder), when it isn't there yet. */
@@ -585,13 +619,16 @@ const SPRINTS = '.pigment/sprints'
 const quoted = (s: string) => `"${s.replace(/[\\"]/g, '\\$&')}"`
 
 /** What was spent between two moments, by day, task, model and person. */
-async function dayRows($: EngineInterface, c: Ctx, span: Span): Promise<DayRow[]> {
+async function dayRows($: EngineInterface, c: Ctx, span: Span, isAsked = true): Promise<DayRow[]> {
   if (!c.hasServer) return daysFrom(await localLines($, c), span)
   const tz = -new Date(span.from).getTimezoneOffset()
   try {
     return (await getJson($, `${c.server}/v1/days?from=${Math.trunc(span.from)}&to=${Math.ceil(span.to)}&tz=${tz}`, { authorization: `Bearer ${c.teamKey}` })) as DayRow[]
   } catch (err) {
-    if (String((err as Error)?.message) === 'HTTP 404') throw new Error("The team server needs an update before it can count by day. Pigment's README says how: run its setup line again.")
+    if (String((err as Error)?.message) === 'HTTP 404') {
+      await serverIsOld($, c, isAsked)
+      throw new Error("Your team server is out of date, so I can't make this report yet. Pigment's panel has a button to update it.")
+    }
     throw new Error("I couldn't reach the team server just now.")
   }
 }
@@ -813,7 +850,7 @@ async function doRefresh($: EngineInterface, c: Ctx) {
   }
   // The open sprint's own money: from its start, so "No ticket" doesn't bring in every sprint before it.
   const start = js?.startDate ? Date.parse(js.startDate) : NaN
-  const spent = Number.isNaN(start) ? null : await dayRows($, c, { from: start, to: now + 1, isOpen: true }).catch(() => null)
+  const spent = Number.isNaN(start) ? null : await dayRows($, c, { from: start, to: now + 1, isOpen: true }, false).catch(() => null)
   if (js && spent) {
     const inSprint = new Map(costsFrom(spent).map(t => [t.ticket, t]))
     const own = new Set(js.issues.map(i => i.key))
@@ -1293,6 +1330,33 @@ export const register: Register = (on, options) => {
       )
     }
 
+    // The team server is older than this version: the update is one press, like the setup.
+    const serverCard = !w0.serverCard ? null
+      : w0.serverCard === 'busy' ? cloudCard([
+        <Text bold>Updating your team server…</Text>,
+        <Text dimColor>If a browser window opened, log in to Cloudflare there. I'll carry on by myself.</Text>,
+      ]) : w0.serverCard === 'done' ? cloudCard([
+        <Text bold>Your team server is up to date</Text>,
+        <Text dimColor>The reports work again. Nothing was lost.</Text>,
+        <Box gap={1}><Button key="server-done" label="Got it" onPress={() => update($, work, (x): Work => ({ ...x, serverCard: undefined }))} /></Box>,
+      ]) : w0.serverCard === 'failed' ? cloudCard([
+        <Text bold>I couldn't update the server</Text>,
+        w0.serverError ? <Text dimColor>{w0.serverError}</Text> : null,
+        <Text dimColor>Nothing is lost: counting carries on. Trying again carries on from where it stopped.</Text>,
+        <Box gap={1}>
+          <Button key="server-update" variant="primary" label="Try again" onPress={() => updateServer($, c)} />
+          <Button key="server-later" label="Not now" onPress={() => serverLater($, c)} />
+        </Box>,
+      ]) : cloudCard([
+        <Text bold>Your team server needs an update</Text>,
+        <Text dimColor>The reports need the newer server. Updating takes a minute or two and keeps every number and the team key. A browser window may open: log in to the Cloudflare account the server is on.</Text>,
+        <Text dimColor>Only someone with that account can update it. If that isn't you, press Not now and ask them.</Text>,
+        <Box gap={1}>
+          <Button key="server-update" variant="primary" label="Update the server" onPress={() => updateServer($, c)} />
+          <Button key="server-later" label="Not now" onPress={() => serverLater($, c)} />
+        </Box>,
+      ])
+
     const signals = signalsFor(w0)
     const grewSince = w0.snoozedAt !== undefined && (w0.contextPercent ?? 0) >= w0.snoozedAt + 10
     // The summary takes longer than a press may hold, so the press only starts it.
@@ -1415,6 +1479,7 @@ export const register: Register = (on, options) => {
           {headerFor(s.name ?? 'The sprint')}
           {divider}
           {storageCard}
+          {serverCard}
           {teamFilesCard}
           {logOfferCard}
           {stack([
@@ -1515,6 +1580,7 @@ export const register: Register = (on, options) => {
         {header}
         {divider}
         {storageCard}
+        {serverCard}
         {logOfferCard}
         {stack([
           figure('This prompt', last ? usd(last.usd) : '—', last ? [last.model ? modelName(last.model) : '', `${tokens(last.output)} written · ${tokens(last.cacheRead)} read from memory`].filter(Boolean).join(' · ') : null),

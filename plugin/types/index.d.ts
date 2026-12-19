@@ -63,6 +63,10 @@ export type Work = {
   /** Rows waiting to be written to the chosen place. */
   waiting: number
   storageCard: 'ask' | 'cloud-help' | 'cloud-busy' | 'cloud-done' | 'cloud-failed' | 'hidden'
+  /** The team server is older than this version needs: offered an update, updating, updated, or stopped. */
+  serverCard?: 'old' | 'busy' | 'done' | 'failed'
+  /** Why the server update stopped, in a line. */
+  serverError?: string
   /** The team files not yet in the repository as they are here (manager view). */
   teamMissing?: string[]
   /** The team files card was closed for this list of files. */
