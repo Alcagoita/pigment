@@ -957,13 +957,46 @@ test('/pigment evolution is the team; people is one private page for every devel
   expect(await ask('evolution')).toBe("I haven't counted anything in this project yet.")
 })
 
-test('a team server that cannot count by day says so', async ($, on) => {
+test('an out-of-date team server: the report says so, and the panel updates it in one press', async ($, on) => {
+  let isOld = true
+  const ran: string[][] = []
+  engine(on, 'KAN-55-invite', { usd: 0, percent: 10 }, REPORT_FILES(), [], {
+    now: at(15, 12), mcp: { server: 'atl', call: jira23 }, fetch: url => (url.includes('/v1/days') && isOld ? 404 : []),
+    setup: argv => { ran.push(argv); return tries++ === 0 ? { exitCode: 1, stderr: 'Logging in…\nYou are not logged in to the Cloudflare account this server is on.\n' } : (isOld = false, { exitCode: 0 }) },
+  })
+  let tries = 0
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  const r = await $.command.run({ command: 'pigment', args: 'sprint 23' } as never) as { text?: string }
+  expect(r.text).toBe("Your team server is out of date, so I can't make this report yet. Pigment's panel has a button to update it.")
+
+  const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Your team server needs an update$/ })).toBeTruthy()
+  await ui.press({ key: 'server-update' })
+  expect(ran[0]!.slice(2)).toEqual(['--project', '/work/app'])
+  expect(await ui.find({ type: 'Text', text: /^I couldn't update the server$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^You are not logged in to the Cloudflare account this server is on\.$/ })).toBeTruthy()
+  await ui.press({ key: 'server-update' })
+  expect(ran.length).toBe(2)
+  expect(await ui.find({ type: 'Text', text: /^Your team server is up to date$/ })).toBeTruthy()
+  await ui.press({ key: 'server-done' })
+  expect(await ui.find({ type: 'Text', text: /team server/ })).toBeFalsy()
+  await ui.unmount()
+  const again = await $.command.run({ command: 'pigment', args: 'sprint 23' } as never) as { text?: string }
+  expect(again.text).not.toMatch(/out of date/)
+})
+
+test('"Not now" puts the server update away until a report needs it again', async ($, on) => {
   engine(on, 'KAN-55-invite', { usd: 0, percent: 10 }, REPORT_FILES(), [], {
     now: at(15, 12), mcp: { server: 'atl', call: jira23 }, fetch: url => (url.includes('/v1/days') ? 404 : []),
   })
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
-  const r = await $.command.run({ command: 'pigment', args: 'sprint 23' } as never) as { text?: string }
-  expect(r.text).toMatch(/team server needs an update/)
+  await $.command.run({ command: 'pigment', args: 'sprint 23' } as never)
+  const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  await ui.press({ key: 'server-later' })
+  expect(await ui.find({ type: 'Text', text: /^Your team server needs an update$/ })).toBeFalsy()
+  await $.command.run({ command: 'pigment', args: 'sprint 23' } as never)
+  expect(await ui.find({ type: 'Text', text: /^Your team server needs an update$/ })).toBeTruthy()
+  await ui.unmount()
 })
 
 test('the sprint view: No ticket counts from the sprint\'s start, and the reports are always there', { options: { role: 'manager' } }, async ($, on) => {
