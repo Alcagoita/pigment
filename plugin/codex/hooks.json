@@ -2,6 +2,7 @@
   "description": "Pigment: counts what each prompt costs. Only numbers are kept.",
   "hooks": {
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "sh \"${PLUGIN_ROOT}/codex/run.sh\" hook", "async": true, "timeout": 20 }] }],
+    "PostToolUse": [{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "sh \"${PLUGIN_ROOT}/codex/run.sh\" hook git", "async": true, "timeout": 20 }] }],
     "PostModelRequest": [{ "hooks": [{ "type": "command", "command": "sh \"${PLUGIN_ROOT}/codex/run.sh\" hook", "timeout": 10 }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "sh \"${PLUGIN_ROOT}/codex/run.sh\" hook", "async": true, "timeout": 30 }] }],
     "Interrupt": [{ "hooks": [{ "type": "command", "command": "sh \"${PLUGIN_ROOT}/codex/run.sh\" hook", "timeout": 3 }] }],

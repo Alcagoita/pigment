@@ -4,6 +4,13 @@
 here=$(cd "$(dirname "$0")" && pwd)
 entry=$1
 shift
+# After a command of the chat's: only one that may have moved the branch is worth starting Node for.
+if [ "${1:-}" = git ]; then
+  given=$(cat)
+  case "$given" in *git*|*gh\ *) ;; *) exit 0 ;; esac
+  printf '%s' "$given" | sh "$here/run.sh" "$entry"
+  exit
+fi
 run() { exec "$node" --disable-warning=ExperimentalWarning "$here/$entry.mjs" "$@"; }
 node=/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node
 [ -x "$node" ] && run "$@"

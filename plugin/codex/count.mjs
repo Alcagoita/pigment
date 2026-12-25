@@ -38,7 +38,7 @@ export function fold(chat, events, isOver = false) {
     if (c.current === id) c.current = undefined
     const sum = plus(t, c.carry)
     c.carry = undefined
-    const row = { at: endAt, label: '', ticket: '', ...sum, activeMs: activeFor(t.startAt, endAt, c.lastEndAt), ...(t.model ? { model: t.model } : {}) }
+    const row = { turn: id, at: endAt, label: '', ticket: '', ...sum, activeMs: activeFor(t.startAt, endAt, c.lastEndAt), ...(t.model ? { model: t.model } : {}) }
     c.lastEndAt = endAt
     c.usd += row.usd
     rows.push(row)

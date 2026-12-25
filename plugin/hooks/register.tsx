@@ -3,10 +3,11 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
 import type { Ledger, LiveSession, PromptCost, Role, SprintSummary, TaskCost, Work } from '../types'
 import {
-  activeFor, addPrompt, ago, duration, emptyLedger, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, keyPath, oldKeyPath, CONFIG_FILE, LOCAL_GITIGNORE, linesByFile, withLines, teamPost, deliver, HANDOFF_NOTE, resumePrompt, lookText, NO_TICKET, teamNow, silentNote, parseConfig, parseLines,
+  activeFor, addPrompt, ago, duration, emptyLedger, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, keyPath, oldKeyPath, CONFIG_FILE, LOCAL_GITIGNORE, linesByFile, withLines, teamPost, deliver, handoffPrompt, hoursText, resumePrompt, lookText, NO_TICKET, teamNow, silentNote, parseConfig, parseLines,
   fillPercent, fillText, logTarget, keepsOffer, prune, climbRatio, signalsFor, statusFor, personName, modelName, modelsText, paneTitle, viewFrom, ticketFrom, timeFor, toLine, tokens, usd, modelLines,
 } from '../core/lib'
-import { promptTitle, shareRequest, TEAM_FILES, withPigment } from './claude'
+import { shareRequest, TEAM_FILES, withPigment } from '../core/team'
+import { promptTitle } from './claude'
 import { declineLog, JIRA_KEY, jiraServerFrom, logOffer, logWork, testingKey } from '../core/jira'
 import { closeEnded, filesToShare, gatherSprint, runReport } from '../core/sprint'
 import { reportAsk } from '../core/report'
@@ -34,11 +35,6 @@ type Options = {
   role?: string; projectFolder?: string; person?: string; serverUrl?: string; teamKey?: string
   jiraSite?: string; jiraEmail?: string; jiraToken?: string; jiraProject?: string; logOnStatus?: string
 }
-
-const HANDOFF_PROMPT = `Write a handoff so this session can be resumed in a new one with nothing lost. The new session starts with only this note.
-Markdown, up to 700 words, only facts from this conversation, no tools:
-${HANDOFF_NOTE}
-Answer with the note alone.`
 
 type Ctx = Desk & {
   role: Role; folder: string; person: string; o: Options
@@ -118,7 +114,7 @@ async function localLines($: EngineInterface, c: Ctx): Promise<Line[]> {
 /** Writes the handoff, saves and copies it, and puts the continuation message in the prompt box. */
 async function startFresh($: EngineInterface, c: Ctx, surface: RenderSurface) {
   try {
-    const r = await $.model.fork({ prompt: HANDOFF_PROMPT })
+    const r = await $.model.fork({ prompt: handoffPrompt('session') })
     if (!r.isAnswered) throw new Error(r.reason)
     const stamp = new Date(await $.clock.now()).toISOString().slice(0, 16).replace(/[:T]/g, '-')
     const rel = `.claude/handoffs/${stamp}.md`
@@ -795,15 +791,6 @@ export const register: Register = (on, options) => {
         {opts.note && <Text dimColor size="caption" wrap="end">{opts.note}</Text>}
       </Box>
     )
-    /** The drawing's bar: a grey track, a fill in amber when the task needs a look. */
-    /** The row's time in whole hours: "3h", "5h of 6h", "under 1h". */
-    const hoursText = (t: TaskCost, at: number) => {
-      const time = timeFor(t, at)
-      if (!time) return ''
-      const h = (ms: number) => (ms < 3_600_000 ? 'under 1h' : `${Math.round(ms / 3_600_000)}h`)
-      if (!time.isOpen) return `${h(time.elapsedMs)}, done`
-      return t.estimateMs ? `${h(time.elapsedMs)} of ${h(t.estimateMs)}` : h(time.elapsedMs)
-    }
     /** The drawing's bar: a grey track and a fill, stretched to the room it's given, its round ends kept. */
     const bar = (share: number, fill: string | null, alt: string, thick = 6) => {
       const f = Math.max(0, Math.min(1, share))

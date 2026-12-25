@@ -1,6 +1,6 @@
 // The core: what Pigment counts and how it says it, whichever tool the work was done in.
-// Pure, and free of any tool: no `$`, no Claude Code or Codex import. Files here import each other's types only,
-// so plain Node runs them as they are (core/test.mjs holds that).
+// Pure, and free of any tool: no `$`, no Claude Code or Codex import. Files here import only each
+// other, so plain Node runs them as they are (core/test.mjs holds that).
 import type { Ledger, LiveSession, PersonCost, PersonTask, PromptCost, Signal, TaskCost, Tool } from './types'
 
 export const NO_TICKET = 'No ticket'
@@ -807,6 +807,15 @@ export function cleanKey(text: string): string | null {
   return k.length >= 16 && !/\s/.test(k) ? k : null
 }
 
+/** The row's time in whole hours: "3h", "5h of 6h", "under 1h". */
+export function hoursText(t: TaskCost, now: number): string {
+  const time = timeFor(t, now)
+  if (!time) return ''
+  const h = (ms: number) => (ms < 3_600_000 ? 'under 1h' : `${Math.round(ms / 3_600_000)}h`)
+  if (!time.isOpen) return `${h(time.elapsedMs)}, done`
+  return t.estimateMs ? `${h(time.elapsedMs)} of ${h(t.estimateMs)}` : h(time.elapsedMs)
+}
+
 /** What a handoff holds, whichever tool writes it. */
 export const HANDOFF_NOTE = `## Working on — the task in progress right now: its ticket, its goal, what "done" means
 ## Where it stands — what's finished in that task and what's half-done
@@ -815,6 +824,14 @@ export const HANDOFF_NOTE = `## Working on — the task in progress right now: i
 ## Decisions and rules to keep — what the person decided or asked for, so it isn't asked again
 ## Where things are — repositories, branches, pull requests, tickets, links and files, with their state
 Leave out: finished topics with nothing left to do, and any key, token or password.`
+
+/** What the conversation is asked for when the person presses Optimize now. */
+export function handoffPrompt(word: 'session' | 'chat'): string {
+  return `Write a handoff so this ${word} can be resumed in a new one with nothing lost. The new ${word} starts with only this note.
+Markdown, up to 700 words, only facts from this conversation, no tools:
+${HANDOFF_NOTE}
+Answer with the note alone.`
+}
 
 /** What the person pastes as the first message of a new session: a pointer to the saved summary, not the summary itself. */
 export function resumePrompt(path: string): string {

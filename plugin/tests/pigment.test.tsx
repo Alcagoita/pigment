@@ -2,7 +2,8 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { modelLines, fromLines, activeFor, addPrompt, climbRatio, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS, resumePrompt } from '../core/lib'
 import { issuesFrom, jiraServerFrom, mcpJson } from '../core/jira'
-import { promptTitle, REMINDER_COMMAND, shareRequest, withPigment } from '../hooks/claude'
+import { REMINDER_COMMAND, shareRequest, withPigment } from '../core/team'
+import { promptTitle } from '../hooks/claude'
 import { figureCells, figureSvg } from '../core/figures'
 import { comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthReport, monthSpan, peopleReport, pickSprint, reportAsk, sprintReport, sprintSpan, sprintsFrom } from '../core/report'
 import type { DayRow, SprintInfo } from '../core/report'
@@ -685,7 +686,8 @@ test('the project settings that bring the whole team in', () => {
   expect(kept.hooks.Stop).toEqual([])
   expect(kept.hooks.SessionStart).toHaveLength(2)
   expect(withPigment(once)).toBe(once) // nothing added twice
-  expect(JSON.parse(withPigment('not json')).enabledPlugins).toEqual({ 'pigment@pigment': true })
+  // A file someone broke, or wrote with comments, is theirs to mend: never replaced.
+  expect(withPigment('not json')).toBe('not json')
 
   expect(shareRequest(['.claude/settings.json'])).toMatch(/^Please commit `\.claude\/settings\.json` and push it, following this project's rules/)
   expect(personName(undefined, 'Ana Lima\n')).toBe('Ana Lima')

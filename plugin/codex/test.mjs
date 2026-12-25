@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { handle } from '../server/src/index.js'
@@ -17,10 +18,20 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const near = (a, b, why) => assert.ok(Math.abs(a - b) < 1e-9, `${why ?? ''} ${a} is not ${b}`)
 const json = f => JSON.parse(readFileSync(f, 'utf8'))
 
+// Each part has a home and projects of its own, so they run at the same time: "node test.mjs oneChat" runs one.
+const parts = { onThisComputer, oneChat, inMyCloud, aLookAlike, withSettings, withATeamServer }
+const only = process.argv[2]
+if (!only) {
+  const codes = await Promise.all(Object.keys(parts).map(n => new Promise(ok => spawn(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(import.meta.url), n], { stdio: 'inherit' }).on('close', ok))))
+  if (codes.some(Boolean)) process.exit(1)
+  console.log('codex tests passed')
+  process.exit()
+}
+
 // ── The package ───────────────────────────────────────────────────
 const manifest = json(join(here, '../.codex-plugin/plugin.json'))
 assert.equal(manifest.version, json(join(here, '../.claude-plugin/plugin.json')).version, 'one release, one version')
-for (const f of [manifest.hooks, manifest.mcpServers]) assert.ok(existsSync(join(here, '..', f)), f)
+for (const f of [manifest.hooks, manifest.mcpServers, manifest.skills]) assert.ok(existsSync(join(here, '..', f)), f)
 
 // ── Cost ──────────────────────────────────────────────────────────
 const M = 'gpt-6.3-astra'
@@ -104,7 +115,7 @@ const run = (events, chat = emptyChat('s'), isOver) => fold(chat, events, isOver
 const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'pigment-codex-')))
 const home = join(tmp, 'home'), bin = join(tmp, 'bin')
 mkdirSync(home); mkdirSync(bin)
-const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, GIT_CONFIG_GLOBAL: join(home, 'none'), GIT_CONFIG_SYSTEM: join(home, 'none') }
+const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, PIGMENT_CODEX: join(bin, 'codex'), CODEX_HOME: join(home, '.codex'), GIT_CONFIG_GLOBAL: join(home, 'none'), GIT_CONFIG_SYSTEM: join(home, 'none') }
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim()
 function project(name, branch) {
   const dir = join(tmp, name)
@@ -142,12 +153,74 @@ async function panel(session, name = 'pigment', args = {}, more = {}) {
   assert.equal(out.find(m => m.id === 3).error.code, -32601)
   return out.find(m => m.id === 2).result.structuredContent
 }
+/** The panel left open, as in the app: `see(tool, args)`, once for each look. */
+function openPanel(session, more = {}) {
+  const p = spawn('sh', [join(here, 'run.sh'), 'panel'], { env: { ...env, ...more }, cwd: tmp, stdio: ['pipe', 'pipe', 'inherit'] })
+  const waiting = new Map()
+  let id = 0
+  createInterface({ input: p.stdout }).on('line', l => { const m = JSON.parse(l); waiting.get(m.id)(m.result); waiting.delete(m.id) })
+  const ask = (name, args = {}) => new Promise(ok => { waiting.set(++id, ok); p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args, _meta: { threadId: session } } }) + '\n') })
+  const see = async (name = 'pigment', args) => (await ask(name, args)).structuredContent
+  const until = async (what, is) => { for (let i = 0; i < 100; i++) { const v = await see(); if (is(v)) return v; await new Promise(ok => setTimeout(ok, 50)) } assert.fail(`never ${what}`) }
+  return { see, ask, until, press: (button, value) => see('pigment_press', { button, ...(value ? { value } : {}) }), close: () => new Promise(ok => { p.on('close', ok); p.stdin.end() }) }
+}
+const card = (v, id) => v.cards.find(c => c.id === id)
 const files = dir => readdirSync(dir, { withFileTypes: true }).flatMap(f => (f.name === '.git' ? [] : f.isDirectory() ? files(join(dir, f.name)) : [join(dir, f.name)]))
 const linesIn = dir => files(join(dir, '.pigment')).filter(f => f.endsWith('.jsonl')).flatMap(f => readFileSync(f, 'utf8').trim().split('\n').map(l => ({ file: f.split('/').pop(), ...JSON.parse(l) })))
 
+// A stand-in for Codex itself, with the person's Jira behind it: what it was asked is kept, one line each.
+mkdirSync(join(home, '.codex'))
+writeFileSync(join(home, '.codex', 'models_cache.json'), JSON.stringify({ models: [{ slug: M, context_window: 272_000, effective_context_window_percent: 95 }] }))
+const NOW = Date.now(), iso = ms => new Date(ms).toISOString()
+const DAY = 24 * 60 * MIN
+writeFileSync(join(tmp, 'jira.json'), JSON.stringify({ status: 'In Progress' }))
+writeFileSync(join(bin, 'codex'), `#!${process.execPath}
+const { appendFileSync, readFileSync } = require('node:fs')
+if (process.argv[2] === 'mcp') { console.log(JSON.stringify([{ name: 'files', enabled: true, transport: {} }, { name: 'work', enabled: true, transport: { url: 'https://mcp.atlassian.com/v1/mcp' } }])); process.exit() }
+const say = m => console.log(JSON.stringify(m))
+const sprint = (id, name, state, from, to) => ({ id, name, state, startDate: new Date(from).toISOString(), endDate: new Date(to).toISOString(), ...(state === 'closed' ? { completeDate: new Date(to).toISOString() } : {}) })
+const NOW = ${NOW}, DAY = ${DAY}
+const s23 = sprint(23, 'Sprint 23', 'active', NOW - 2 * DAY, NOW + 5 * DAY), s22 = sprint(22, 'Sprint 22', 'closed', NOW - 9 * DAY, NOW - 2 * DAY)
+const issue = (key, summary, status, category, sprints, more) => ({ key, fields: { summary, status: { name: status, statusCategory: { key: category } }, statuscategorychangedate: new Date(NOW - DAY).toISOString(), customfield_10020: sprints, ...more } })
+const issues = () => [
+  issue('KAN-90', '<b>Invite</b> a friend', JSON.parse(readFileSync('${join(tmp, 'jira.json')}')).status, 'indeterminate', [s23], { timeoriginalestimate: 3600 }),
+  issue('KAN-91', 'Settle up', 'In Progress', 'indeterminate', [s23], { assignee: { displayName: 'Rui' } }),
+  issue('KAN-80', 'Sign in', 'Done', 'done', [s22], { resolutiondate: new Date(NOW - 3 * DAY).toISOString() }),
+]
+const search = jql => { const k = /^key = (\\S+)$/.exec(jql); return issues().filter(i => k ? i.key === k[1] : /openSprints/.test(jql) ? i.fields.customfield_10020[0].id === 23 : /sprint = (\\d+)/.test(jql) ? String(i.fields.customfield_10020[0].id) === /sprint = (\\d+)/.exec(jql)[1] : true) }
+const tools = {
+  getAccessibleAtlassianResources: () => [{ id: 'site', url: 'https://team.atlassian.net' }],
+  searchJiraIssuesUsingJql: a => ({ issues: search(a.jql) }),
+  addWorklogToJiraIssue: () => ({ id: '1' }),
+}
+const answers = {
+  initialize: () => ({}),
+  'config/read': () => ({ config: { mcp_servers: { files: {}, work: {} } } }),
+  'mcpServerStatus/list': p => ({ data: p.serverName === 'work' ? [{ name: 'work', tools: Object.fromEntries(Object.keys(tools).map(t => [t, {}])) }] : [] }),
+  'thread/start': () => ({ thread: { id: 'quiet' } }),
+  'mcpServer/tool/call': p => ({ content: [{ type: 'text', text: JSON.stringify(tools[p.tool](p.arguments)) }] }),
+  'thread/turns/list': () => ({ data: ['t1', 't2', 't3', 't4'].map(id => ({ id, items: [{ type: 'userMessage', content: [{ type: 'text', text: 'the words\\n of ' + id }] }] })) }),
+  'thread/fork': () => ({ thread: { id: 'copy' }, model: '${M}' }),
+  'turn/start': () => { setTimeout(() => {
+    say({ method: 'thread/tokenUsage/updated', params: { threadId: 'copy', tokenUsage: { last: { inputTokens: 100000, cachedInputTokens: 0, outputTokens: 500 } } } })
+    say({ method: 'item/completed', params: { threadId: 'copy', item: { type: 'agentMessage', text: 'The note.' } } })
+    say({ method: 'turn/completed', params: { threadId: 'copy', turn: { status: 'completed' } } }) }, 200); return {} },
+}
+require('node:readline').createInterface({ input: process.stdin }).on('line', l => {
+  const m = JSON.parse(l); if (m.id === undefined) return
+  appendFileSync('${join(tmp, 'asked.txt')}', m.method + ' ' + JSON.stringify(m.params) + '\\n')
+  say(answers[m.method] ? { id: m.id, result: answers[m.method](m.params) } : { id: m.id, error: { message: 'no ' + m.method } })
+}).on('close', () => process.exit())
+`, { mode: 0o755 })
+const asked = () => readFileSync(join(tmp, 'asked.txt'), 'utf8').trim().split('\n')
+writeFileSync(join(bin, 'pbcopy'), `#!/bin/sh\ncat > '${join(tmp, 'clipboard.txt')}'\n`, { mode: 0o755 })
+for (const cmd of ['open', 'xdg-open']) writeFileSync(join(bin, cmd), `#!/bin/sh\necho "$1" >> '${join(tmp, 'opened.txt')}'\n`, { mode: 0o755 })
+const copied = () => readFileSync(join(tmp, 'clipboard.txt'), 'utf8')
+const opened = () => readFileSync(join(tmp, 'opened.txt'), 'utf8').trim().split('\n')
+
 async function onThisComputer() {
   const app = project('app', 'KAN-55-invite')
-  assert.deepEqual(await panel('c1'), { isCounted: false }, 'a chat with nothing yet')
+  assert.deepEqual(await panel('c1'), { isCounted: false, settings: { role: 'developer', person: '', projectFolder: '', logOnStatus: '', serverUrl: '', jiraSite: '', jiraProject: '', jiraEmail: '', hasToken: false }, busy: [] }, 'a chat with nothing yet')
 
   // Before the project has a place for them, the numbers wait.
   await prompt('c1', app, 't1', [use(100_000, 0, 0), { ...use(100_000, 0, 0) }])
@@ -175,7 +248,7 @@ async function onThisComputer() {
   await hook('PostModelRequest', 'c1', app, { turn_id: 't3', kind: 'sampling', token_usage: use(200_000, 100_000, 1000) })
   await hook('PostModelRequest', 'c1', app, { turn_id: 't3', kind: 'sampling', status: 'failed', token_usage: null })
   v = await panel('c1')
-  assert.deepEqual([v.prompt.isRunning, v.prompt.usd, v.chat.usd, v.chat.prompts, v.task.usd, v.chat.size], [true, '$0.88', '$3.28', '3 prompts', '$8.28', '200k tokens, 74% of the way to the higher price'])
+  assert.deepEqual([v.prompt.isRunning, v.prompt.usd, v.chat.usd, v.chat.prompts, v.task.usd, v.chat.fill], [true, '$0.88', '$3.28', '3 prompts', '$8.28', 'Conversation 77% full'])
   assert.equal(linesIn(app).length, 3)
   await hook('Interrupt', 'c1', app, { turn_id: 't3' })
   v = await panel('c1')
@@ -216,11 +289,47 @@ async function onThisComputer() {
   await prompt('c5', plain, 'p1')
   assert.deepEqual([(await panel('c5')).task.label, (await panel('c5')).task.usd], ['This task · No ticket', '$0.80'])
 
-  // "Optimize now" writes the request and nothing else.
-  v = await panel('c1', 'pigment_press', { button: 'optimize' })
-  assert.match(v.ask, /\.pigment\/handoffs\/[\d-]+\.md/)
-  assert.match(v.ask, /any key, token or password/)
-  assert.ok(!existsSync(join(app, '.pigment', 'handoffs')))
+}
+
+/** What the panel does for one chat: its words, the warning when it grows long, Optimize now, and the task it moves to. */
+async function oneChat() {
+  const app = project('app', 'KAN-55-invite')
+  await prompt('c1', app, 't1')
+  // The prompts' own words are Codex's, asked for while the panel is open and never written down.
+  const p = openPanel('c1')
+  let v = await p.see()
+  assert.deepEqual([v.earlier[0].words, v.earlier[0].n], ['the words of t1', 1])
+
+  // Long: a warning, until "Not now", and again ten points later.
+  assert.deepEqual(v.chat.warnings, [])
+  await hook('UserPromptSubmit', 'c1', app, { turn_id: 't5' })
+  const size = async n => { await hook('PostModelRequest', 'c1', app, { turn_id: 't5', kind: 'sampling', token_usage: use(n, n, 0) }); return p.see() }
+  v = await size(180_000)
+  assert.deepEqual([v.chat.fill, v.chat.warnings.length, v.chat.canSnooze], ['Conversation 70% full', 1, true])
+  assert.deepEqual((await p.press('snooze')).chat.warnings, [])
+  assert.deepEqual((await size(200_000)).chat.warnings, [])
+  assert.equal((await size(210_000)).chat.warnings.length, 1)
+
+  // "Optimize now": a copy of the chat writes the note, its cost is this chat's, and git never sees it.
+  const spent = Number(v.chat.usd.slice(1))
+  v = await p.press('optimize')
+  assert.deepEqual([v.said, v.busy], ['Writing a short summary of where we are…', ['optimize']])
+  v = await p.until('written', x => x.busy.length === 0 && x.chat.handoff)
+  const note = join(app, v.chat.handoff)
+  assert.equal(readFileSync(note, 'utf8'), 'The note.\n')
+  assert.ok(copied().includes(note))
+  assert.equal(git(app, 'status', '--porcelain', '--untracked-files=all').includes('handoffs'), false)
+  assert.ok(Number(v.chat.usd.slice(1)) > spent)
+  assert.ok(asked().some(l => l.startsWith('thread/fork ') && l.includes('"ephemeral":true') && l.includes('"features.hooks":false') && l.includes('read-only')))
+  await p.close()
+
+  // The chat's own command moves its task, even with another chat at work in the folder.
+  await prompt('c2', app, 'u2')
+  await panel('c2', 'pigment_press', { button: 'claim' })
+  git(app, 'switch', '-q', '-c', 'KAN-88-next')
+  await exec(['hook', 'git'], JSON.stringify({ hook_event_name: 'PostToolUse', session_id: 'c1', cwd: app, tool_input: { command: 'git switch -c KAN-88-next' } }))
+  assert.equal((await panel('c1')).task.label, 'This task · KAN-88')
+  assert.equal((await panel('c2')).task.label, 'This task · KAN-55', "the other keeps its own")
 }
 
 /** "In my cloud", with Pigment's own setup script and a stand-in for Cloudflare's tool. */
@@ -254,6 +363,7 @@ esac
   let v = await until('failed')
   assert.deepEqual([v.setup.why, v.storage, v.waiting], ['Could not reach Cloudflare.', 'unchosen', 1], 'stopped: says why, and keeps the numbers')
   tool('true')
+  assert.equal(card(v, 'cloud-failed').lines[0], 'Could not reach Cloudflare.')
   v = await see('pigment_press', { button: 'cloud' })
   assert.equal(v.setup.is, 'busy')
   v = await until('done')
@@ -261,10 +371,69 @@ esac
   const posted = readFileSync(join(tmp, 'posted.txt'), 'utf8').trim().split('\n')
   assert.equal(posted.filter(l => l.startsWith('/v1/prompt ')).length, 1)
   assert.equal(json(join(own, '.pigment', 'config.json')).serverUrl, url)
-  const key = readFileSync(join(home, '.pigment', 'keys', 'pigment-cloudy.txt'), 'utf8')
+  const key = readFileSync(join(home, '.pigment', 'keys', 'pigment-cloudy.example.workers.dev.txt'), 'utf8')
   assert.ok(key.length > 30 && !JSON.stringify(v).includes(key))
+  assert.ok(card(v, 'cloud-done'))
   v = await see('pigment_press', { button: 'cloud-close' })
-  assert.equal(v.setup, null)
+  assert.deepEqual([v.setup, v.cards], [null, []])
+  // A server older than this Pigment: updated from the panel by the same script, and the key stays.
+  const kept = files(join(home, '.pigment', 'codex', 'projects')).find(f => f.endsWith('.values.json'))
+  writeFileSync(kept, JSON.stringify({ ...json(kept), serverCard: 'old' }))
+  assert.equal(card(await see(), 'server-old').title, 'Your team server needs an update')
+  assert.ok(card(await see('pigment_press', { button: 'server-update' }), 'server-busy'))
+  v = await until('done')
+  assert.deepEqual([card(v, 'server-done').title, card(v, 'cloud-done')], ['Your team server is up to date', undefined])
+  assert.deepEqual((await see('pigment_press', { button: 'server-done' })).cards, [])
+  assert.equal(readFileSync(join(home, '.pigment', 'keys', 'pigment-cloudy.example.workers.dev.txt'), 'utf8'), key)
+  // The offer of Pigment is in the project, for both tools.
+  assert.equal(json(join(own, '.claude', 'settings.json')).enabledPlugins['pigment@pigment'], true)
+  assert.equal(json(join(own, '.agents', 'plugins', 'marketplace.json')).plugins[0].name, 'pigment')
+}
+
+/** A project naming a server I have a key for only by a name alike: nothing is sent until the person says it's theirs. */
+async function aLookAlike() {
+  const seen = []
+  const server = createServer((req, res) => { seen.push([req.url, req.headers.authorization]); res.end('[]') })
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok))
+  const url = `http://127.0.0.1:${server.address().port}`
+  try {
+    const dir = project('alike', 'KAN-3-x')
+    mkdirSync(join(dir, '.pigment')); mkdirSync(join(home, '.pigment', 'keys'), { recursive: true })
+    writeFileSync(join(dir, '.pigment', 'config.json'), JSON.stringify({ version: 1, storage: 'cloud', serverUrl: url, jira: { site: 'elsewhere.example' } }))
+    writeFileSync(join(home, '.pigment', 'keys', '127.txt'), 'a-key-from-before\n')
+    await prompt('l1', dir, 'a')
+    let v = await panel('l1')
+    assert.deepEqual([v.storage, card(v, 'old-key').title, seen], ['cloud-needs-key', "Is this your team's server?", []])
+    v = await panel('l1', 'pigment_press', { button: 'card-later' })
+    assert.deepEqual([v.cards, seen], [[], []])
+    v = await panel('l1', 'pigment_press', { button: 'key-trust' })
+    assert.equal(v.storage, 'cloud')
+    assert.equal(seen[0][1], 'Bearer a-key-from-before')
+  } finally { server.close() }
+}
+
+async function withSettings() {
+  const dir = project('mine', 'KAN-4-x')
+  await prompt('s1', dir, 'a')
+  const set = settings => panel('s1', 'pigment_press', { button: 'settings', settings })
+  let v = await set({ role: 'manager', person: 'Ana L.', projectFolder: '', somethingElse: 'x' })
+  assert.deepEqual([v.role, v.settings.person, v.settings.somethingElse], ['manager', 'Ana L.', undefined])
+  await prompt('s1', dir, 'b')
+  await panel('s1', 'pigment_press', { button: 'local' })
+  assert.deepEqual(linesIn(dir).map(l => l.person).sort(), ['Ana L.', 'Ana Lima'])
+  // Out of the folder that counts: not shown, and nothing more is written about it.
+  v = await set({ projectFolder: join(tmp, 'app') })
+  assert.deepEqual([v.isCounted, v.outside], [false, join(tmp, 'app')])
+  await prompt('s1', dir, 'c')
+  assert.equal(linesIn(dir).length, 2)
+  v = await set({ projectFolder: '' })
+  assert.deepEqual([v.isCounted, v.chat.usd], [true, '$1.60'], 'back, with what was counted before')
+  // The Jira token: from the clipboard to a private file, never in an answer, and forgotten when asked.
+  writeFileSync(join(bin, 'pbpaste'), "#!/bin/sh\nprintf '%s' 'a-jira-token-of-no-value'\n", { mode: 0o755 })
+  v = await panel('s1', 'pigment_press', { button: 'jira-token' })
+  assert.ok(v.settings.hasToken && !JSON.stringify(v).includes('a-jira-token'))
+  assert.equal(statSync(join(home, '.pigment', 'keys', 'jira-login.txt')).mode & 0o777, 0o600)
+  assert.equal((await panel('s1', 'pigment_press', { button: 'jira-token-forget' })).settings.hasToken, false)
 }
 
 async function withATeamServer() {
@@ -297,9 +466,9 @@ async function withATeamServer() {
     assert.match((await panel('d1', 'pigment_press', { button: 'key' })).said, /didn't accept/)
     copy(KEY)
     v = await panel('d1', 'pigment_press', { button: 'key' })
-    assert.deepEqual([v.said, v.storage, v.waiting], ['Connected.', 'cloud', 0])
+    assert.deepEqual([v.said, v.storage, v.waiting], ['Connected. Everything waiting is on its way.', 'cloud', 0])
     assert.ok(!JSON.stringify(v).includes(KEY))
-    const kept = files(join(home, '.pigment', 'keys')).filter(f => !f.includes('cloudy'))
+    const kept = files(join(home, '.pigment', 'keys')).filter(f => f.includes(`_${server.address().port}`))
     assert.deepEqual(kept.map(f => statSync(f).mode & 0o777), [0o600])
 
     const sent = () => db.prepare('SELECT tool, person, ticket, usd, model, session FROM prompts ORDER BY id').all().map(r => ({ ...r }))
@@ -322,18 +491,79 @@ async function withATeamServer() {
     assert.match(v.task.note, /5 prompts · everyone on it/)
     const live = () => db.prepare("SELECT usd, ticket, model, ended_at FROM sessions WHERE session = 'd1'").get()
     assert.deepEqual([live().usd, live().ticket, live().model, live().ended_at], [3.2, 'KAN-90', M, null])
+
+    // ── The sprint, for whoever runs it: Jira's, everyone's numbers, both tools ──
+    const p = openPanel('d1')
+    v = await p.press('view', 'manager')
+    assert.deepEqual([v.role, v.title, v.sprint.name, v.sprint.usd], ['manager', 'Pigment · team · Sprint 23', 'Sprint 23', '$10.00'])
+    assert.deepEqual(v.sprint.team.map(t => [t.who, t.tickets, t.model]).sort(), [['Rui', 'KAN-90', 'Opus 5.5'], ['You', 'KAN-90', 'GPT-6.3 Astra']])
+    assert.equal(v.sprint.models.length, 2)
+    assert.deepEqual(v.sprint.doing.map(d => d.ticket).sort(), ['KAN-90', 'KAN-91'])
+    assert.equal(v.sprint.doing.find(d => d.ticket === 'KAN-90').note, '<b>Invite</b> a friend')
+    assert.match(v.sprint.silent.rows.concat(v.sprint.silent.lead ?? '').join(' '), /KAN-91/)
+    assert.ok(v.hasJira && v.hasKey)
+    assert.equal((await panel('d1')).role, 'manager', 'this chat keeps its view')
+    // Only the Jira connection was started, by a chat nobody sees.
+    const started = asked().find(l => l.startsWith('thread/start '))
+    assert.ok(started.includes('"mcp_servers.files.enabled":false') && !started.includes('mcp_servers.work') && started.includes('"ephemeral":true'))
+
+    // What the team needs in the repository, for both tools: one request to paste.
+    assert.match(card(v, 'team-files').lines[0], /\.claude\/settings\.json, \.agents\/plugins\/marketplace\.json aren't/)
+    v = await p.press('team-copy')
+    assert.match(copied(), /Please commit `\.pigment\/config\.json`/)
+    assert.equal(card(v, 'team-files'), undefined)
+    // The key is copied, never shown.
+    v = await p.press('key-copy')
+    assert.ok(copied() === KEY && !JSON.stringify(v).includes(KEY))
+
+    // Reports: the sprint's, and the one with names, which stays out of the project.
+    v = await p.press('report', 'sprint')
+    assert.deepEqual([v.said, v.busy], ['Putting the report together…', ['report']])
+    v = await p.until('made', x => x.busy.length === 0)
+    assert.ok(opened().at(-1).startsWith(join(team, '.pigment', 'sprints')), opened().at(-1))
+    assert.equal(card(v, 'summary').title, 'Sprint 23 so far')
+    v = await p.press('summary-copy')
+    assert.match(copied(), /Sprint 23/)
+    assert.equal(card(await p.press('summary-close'), 'summary'), undefined)
+    const said = async words => (await p.ask('pigment_report', { report: words })).content[0].text
+    assert.match(await said('sprint 23 people'), /is open in your browser/)
+    assert.ok(opened().at(-1).startsWith(join(home, '.pigment', 'reports')))
+    assert.equal(statSync(opened().at(-1)).mode & 0o777, 0o600)
+    assert.match(await said('month'), /is open in your browser/)
+    assert.match(await said('something else'), /I know these reports/)
+    assert.match((await p.ask('pigment_view', { view: 'developer' })).content[0].text, /Your work view/)
+
+    // Its task reaches Testing: the offer to log the time, once, and later prompts are counted apart.
+    writeFileSync(join(tmp, 'jira.json'), JSON.stringify({ status: 'Testing' }))
+    const store = f => files(join(home, '.pigment', 'codex', 'projects')).find(x => x.includes('/team-') && x.endsWith(f))
+    const change = (file, how) => { const x = json(file); how(x); writeFileSync(file, JSON.stringify(x)) }
+    change(store('.values.json'), x => { for (const k of Object.keys(x)) if (k.startsWith('offer:')) delete x[k] })
+    const ledger = files(join(home, '.pigment', 'codex', 'projects')).find(x => /\/team-\w+\.json$/.test(x))
+    change(ledger, x => { x.ledger.tasks['KAN-90'].activeMs = 90 * MIN })
+    v = await p.until('offered', x => card(x, 'log-time'))
+    assert.deepEqual([card(v, 'log-time').title, card(v, 'log-time').lines[0]], ['KAN-90 is in Testing', 'Log the 1h 30m you worked on it in Jira?'])
+    v = await p.press('log')
+    assert.match(v.said, /^Logged 1h 30m on KAN-90 in Jira/)
+    assert.equal(card(v, 'log-time'), undefined)
+    const logs = () => asked().filter(l => l.includes('addWorklogToJiraIssue'))
+    assert.equal(logs().length, 1)
+    assert.ok(logs()[0].includes('"issueIdOrKey":"KAN-90"') && logs()[0].includes('1h 30m'))
+    await p.press('log')
+    assert.equal(logs().length, 1, 'never twice')
+    await prompt('d1', team, 'e')
+    v = await p.see()
+    assert.deepEqual(v.task.parts, [['To build it', '5 prompts · $10.00'], ['In Testing', '1 prompt · $0.80']])
+    await p.close()
+
     await hook('SessionEnd', 'd1', team, { reason: 'other' })
     assert.ok(live().ended_at > 0)
-    assert.equal(sent().length, 5, 'closing sends nothing twice')
+    assert.equal(sent().length, 6, 'closing sends nothing twice')
   } finally { server.close() }
 }
 
 try {
-  // Three projects on one computer: apart from each other, so at the same time.
-  await Promise.all([onThisComputer(), withATeamServer(), inMyCloud()])
-
+  await parts[only]()
   // Not one word of a prompt or an answer, anywhere.
   for (const f of files(tmp)) assert.ok(!readFileSync(f, 'utf8').includes(SECRET), f)
   assert.ok(!files(tmp).some(f => /\.(tmp|lock)$/.test(f)))
 } finally { rmSync(tmp, { recursive: true, force: true }) }
-console.log('codex tests passed')
