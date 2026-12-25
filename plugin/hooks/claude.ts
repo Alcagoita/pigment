@@ -50,30 +50,3 @@ export function shareRequest(missing: readonly string[]): string {
   return `Please commit ${files} and push it, following this project's rules for branches, tickets and pull requests. ` +
     `They let everyone who opens this project use Pigment with the same team server. Nothing in them is secret: the team key is never in the repository.`
 }
-
-// ── Jira through the Atlassian connector ─────────────────────────────
-
-/** The connected MCP server that has Jira's search, whatever /mcp calls it. */
-export function jiraServerFrom(tools: { name: string; serverName: string }[]): string | undefined {
-  return tools.find(t => /(^|__)searchJiraIssuesUsingJql$/.test(t.name))?.serverName
-}
-
-/** A connector result's JSON: its structured content, else its first text block that parses. */
-export function mcpJson(r: { content?: { type: string; text?: string; resource?: { text?: string } }[]; structuredContent?: unknown; isError?: boolean }): unknown {
-  const texts = (r.content ?? []).map(b => b.text ?? b.resource?.text ?? '').filter(Boolean)
-  if (r.isError) throw new Error(texts.join(' ').slice(0, 200) || 'Jira refused')
-  if (r.structuredContent !== undefined) return r.structuredContent
-  // One block that parses, else the blocks together (a long reply can come in pieces).
-  for (const t of [...texts, texts.join('')]) {
-    try { return JSON.parse(t) as unknown } catch { /* the next */ }
-  }
-  throw new Error(`the reply wasn't JSON: ${(texts[0] ?? '(empty)').slice(0, 80)}`)
-}
-
-/** The issues of a search reply, in the shapes the connector has used. */
-export function issuesFrom(json: unknown): { issues: JiraIssue[]; next?: string } {
-  const d = json as { issues?: JiraIssue[] | { nodes?: JiraIssue[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } }; nextPageToken?: string }
-  if (Array.isArray(d?.issues)) return { issues: d.issues, next: d.nextPageToken }
-  const page = d?.issues?.pageInfo
-  return { issues: d?.issues?.nodes ?? [], next: page?.hasNextPage && page.endCursor ? page.endCursor : undefined }
-}

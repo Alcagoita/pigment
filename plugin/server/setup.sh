@@ -79,6 +79,9 @@ say "Deploying…"
 URL="$(cd "$WORK" && $W deploy 2>&1 | grep -Eo 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -1)"
 [ -n "$URL" ] || { echo "The deploy did not report a workers.dev address. Run 'npx wrangler deploy' in Pigment's server folder to see why." >&2; exit 1; }
 (cd "$WORK" && $W secret put TEAM_KEY < "$KEYFILE" >/dev/null)
+# Pigment looks the key up by the server's whole address, so it can't be sent to another server with a similar name.
+SAVED="$HOME/.pigment/keys/${URL#https://}.txt"
+(umask 077; cp "$KEYFILE" "$SAVED")
 
 mkdir -p "$PROJECT/.pigment"
 node -e "
@@ -103,5 +106,5 @@ fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n')" "$PROJECT/.claude/settings.js
 echo
 say "Done. The team server is live at $URL"
 say "Commit .pigment/ and .claude/settings.json: everyone who opens the project is then offered Pigment, already pointed at this server."
-say "The team key is saved in $KEYFILE, readable only by you. Pigment on this computer finds it by itself."
+say "The team key is saved in $SAVED, readable only by you. Pigment on this computer finds it by itself."
 say "Give it to each developer privately (a password manager or a direct message, never the repository or a public chat)."

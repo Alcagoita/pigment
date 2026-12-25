@@ -770,11 +770,17 @@ export function teamNow(live: LiveSession[]): TeamMember[] {
   }).sort((a, b) => a.person.localeCompare(b.person))
 }
 
-/** The key file's name for a server: `pigment-brush` from https://pigment-brush.<account>.workers.dev. */
+/**
+ * The key file's name for a server: its whole address, `pigment-brush.<account>.workers.dev`. A project's file says
+ * which server to use, so a key must never be found by part of a name: a look-alike server would be sent it.
+ * Empty for an address a key can't safely go to: anything but https, except on this computer.
+ */
 export function keyNameFrom(serverUrl: string): string {
   try {
-    const host = new URL(serverUrl).hostname
-    return host.split('.')[0]?.replace(/[^a-z0-9-]/gi, '') ?? ''
+    const u = new URL(serverUrl)
+    const isHere = u.hostname === 'localhost' || u.hostname === '127.0.0.1'
+    if (u.protocol !== 'https:' && !(isHere && u.protocol === 'http:')) return ''
+    return u.host.toLowerCase().replace(/[^a-z0-9.-]/g, '_')
   } catch {
     return ''
   }
@@ -783,6 +789,15 @@ export function keyNameFrom(serverUrl: string): string {
 /** Where a server's team key is kept on this computer. */
 export function keyPath(home: string | undefined, serverUrl: string): string | null {
   const name = keyNameFrom(serverUrl)
+  return home && name ? `${home}/.pigment/keys/${name}.txt` : null
+}
+
+/**
+ * Where versions before 0.24.0 kept it: under the first part of the address only, so the file doesn't say which
+ * server it's for. Used once the person says this server is the one.
+ */
+export function oldKeyPath(home: string | undefined, serverUrl: string): string | null {
+  const name = keyNameFrom(serverUrl).split('.')[0]?.replace(/[^a-z0-9-]/g, '')
   return home && name ? `${home}/.pigment/keys/${name}.txt` : null
 }
 

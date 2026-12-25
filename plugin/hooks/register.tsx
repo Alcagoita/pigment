@@ -1,19 +1,18 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
-import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
+import type { Ledger, LiveSession, PromptCost, Role, SprintSummary, TaskCost, Work } from '../types'
 import {
-  activeFor, addPrompt, ago, duration, emptyLedger, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, keyPath, CONFIG_FILE, LOCAL_GITIGNORE, linesByFile, withLines, teamPost, deliver, HANDOFF_NOTE, resumePrompt, liveFrom, lookText, NO_TICKET, quietFrom, openQuiet, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, fillPercent, fillText, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd, modelLines,
+  activeFor, addPrompt, ago, duration, emptyLedger, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, keyPath, oldKeyPath, CONFIG_FILE, LOCAL_GITIGNORE, linesByFile, withLines, teamPost, deliver, HANDOFF_NOTE, resumePrompt, lookText, NO_TICKET, teamNow, silentNote, parseConfig, parseLines,
+  fillPercent, fillText, logTarget, keepsOffer, prune, climbRatio, signalsFor, statusFor, personName, modelName, modelsText, paneTitle, viewFrom, ticketFrom, timeFor, toLine, tokens, usd, modelLines,
 } from '../core/lib'
-import { issuesFrom, jiraServerFrom, mcpJson, promptTitle, shareRequest, TEAM_FILES, withPigment } from './claude'
-import {
-  brandPage, comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthName, monthReport, monthSpan, peopleReport, pickSprint, reportAsk,
-  sprintReport, sprintSpan, sprintsFrom,
-} from '../core/report'
-import type { DayRow, EvolutionData, Period, ReportAsk, ReportData, Span, SprintInfo, SprintPeriod } from '../core/report'
+import { promptTitle, shareRequest, TEAM_FILES, withPigment } from './claude'
+import { declineLog, JIRA_KEY, jiraServerFrom, logOffer, logWork, testingKey } from '../core/jira'
+import { closeEnded, filesToShare, gatherSprint, runReport } from '../core/sprint'
+import { reportAsk } from '../core/report'
 import { figureCells, figureSvg } from '../core/figures'
-import type { BranchOwner, JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from '../core/lib'
+import type { BranchOwner, Line, ProjectConfig } from '../core/lib'
+import type { Desk, Port } from '../core/port'
 
 const PANE = 'pigment'
 const REFRESH_MS = 15_000
@@ -41,19 +40,12 @@ Markdown, up to 700 words, only facts from this conversation, no tools:
 ${HANDOFF_NOTE}
 Answer with the note alone.`
 
-type Ctx = {
-  role: Role; folder: string; person: string; server: string; teamKey: string
-  hasServer: boolean; hasJira: boolean; o: Options
-  root: string; sessionId: string; lastBeat: number
-  config: ProjectConfig | null; status: StorageStatus
-  jiraSite: string; jiraProject: string
-  /** How Jira is reached: the settings' own login, the Atlassian connector already signed in, or not at all. */
-  jira: JiraLink | null
-  jiraLookedAt: number
-  /** The lookup running now, shared by whoever needs it. */
-  jiraLooking?: Promise<JiraLink | null>
-  /** Why Jira isn't there, in a sentence for the pane; empty when it is, or when nothing was looked for yet. */
-  jiraWhy: string
+type Ctx = Desk & {
+  role: Role; folder: string; person: string; o: Options
+  sessionId: string; lastBeat: number
+  config: ProjectConfig | null
+  /** A key on this computer that doesn't say which server it's for: used once the person says it's this one. */
+  hasOldKey: boolean
   lastStatusCheck: number
   refreshing?: Promise<void>
   /** The pane's title as last set, so it's set again only when the sprint changes. */
@@ -73,201 +65,54 @@ type Ctx = {
   heldTicket?: string
 }
 
-function jiraBase(c: Ctx) { return `https://${c.jiraSite.replace(/^https?:\/\//, '').replace(/\/+$/, '')}` }
-function jiraAuth(c: Ctx) { return { authorization: 'Basic ' + btoa(`${c.o.jiraEmail}:${c.o.jiraToken}`) } }
-const JIRA_KEY = /^[A-Z][A-Z0-9]{1,9}-\d+$/
-
-type JiraLink = { kind: 'rest'; project: string } | { kind: 'mcp'; server: string; cloudId: string; project: string; url?: string }
-
-/**
- * Jira without any setting: the person's own login when they gave one, else the Atlassian
- * connector this session is already signed in to. Nothing to configure; looked for again
- * every few minutes until it's there. `isAsked`: a person is waiting for the answer, so it
- * looks now, whenever it last looked.
- */
-async function findJira($: EngineInterface, c: Ctx, isAsked = false): Promise<JiraLink | null> {
-  // A login in the settings: the project from the settings, else from the branch's ticket.
-  if (c.jiraSite && c.o.jiraEmail && c.o.jiraToken) {
-    return { kind: 'rest', project: c.jiraProject || projectFrom((await read($, work)).ticket) || '' }
+/** What the core's shared work needs from this engine (core/port.ts). */
+function port($: EngineInterface, c: Ctx): Port {
+  const file = (path: string) => `${c.root}/${path}`
+  return {
+    now: () => $.clock.now(),
+    get: key => $.store.get(key),
+    set: (key, value) => $.store.set(key, value as never),
+    read: async path => ((await $.fs.exists(file(path))) ? $.fs.read(file(path)) : null),
+    write: (path, text) => $.fs.write(file(path), text),
+    page: name => $.fs.read(`${$.plugin.root}/report/${name}`),
+    saveHome: async (name, html) => {
+      const home = await $.env.get('HOME')
+      const r = home ? await $.process.run(
+        ['sh', '-c', 'umask 077; mkdir -p "$HOME/.pigment/reports" && cat > "$HOME/.pigment/reports/$1"', 'sh', name], { stdin: html },
+      ).catch(() => null) : null
+      return r && r.exitCode === 0 ? `${home}/.pigment/reports/${name}` : null
+    },
+    open: path => openPage($, path),
+    json: (url, headers) => getJson($, url, headers),
+    post: (url, headers, body) => $.http.fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', ...headers }, body }),
+    git: async args => {
+      const r = await $.process.run(['git', ...args], { cwd: c.root }).catch(() => null)
+      return r && r.exitCode === 0 ? r.stdout : null
+    },
+    jiraServer: async () => {
+      const usage = await $.session.usage({ breakdown: 'summary' }).catch(() => null)
+      const tools = usage?.context.breakdown?.mcpTools
+      const server = jiraServerFrom(tools ?? [])
+      return server ? { server } : { why: tools ? "I don't see a Jira connection in this session." : "I couldn't check this session's connections for Jira." }
+    },
+    jira: (server, tool, args) => $.mcp.call(server, tool, args),
+    lines: () => localLines($, c),
+    ledger: () => loadLedger($, c),
+    serverIsOld: isAsked => serverIsOld($, c, isAsked),
   }
-  if (c.jira) return c.jira
-  // One look at a time: whoever asks meanwhile gets the same answer.
-  if (c.jiraLooking) return c.jiraLooking
-  const now = await $.clock.now()
-  if (c.jiraLooking) return c.jiraLooking
-  if (!isAsked && now - c.jiraLookedAt < 5 * 60_000) return null
-  c.jiraLookedAt = now
-  c.jiraLooking = lookForJira($, c)
-  try { return await c.jiraLooking } finally { c.jiraLooking = undefined }
 }
 
-async function lookForJira($: EngineInterface, c: Ctx): Promise<JiraLink | null> {
-  const usage = await $.session.usage({ breakdown: 'summary' }).catch(() => null)
-  const tools = usage?.context.breakdown?.mcpTools
-  const server = jiraServerFrom(tools ?? [])
-  if (!server) {
-    c.jiraWhy = tools ? "I don't see a Jira connection in this session." : "I couldn't check this session's connections for Jira."
-    return null
-  }
-  const w = await read($, work)
-  const project = c.jiraProject || projectFrom(w.ticket) || ((await $.store.get(`jiraProject:${c.root}`)) as string | undefined)
-  if (!project) {
-    c.jiraWhy = "Jira is connected, but this branch isn't named after a ticket, so I don't know the project yet."
-    return null
-  }
-  let sites: { id: string; url?: string }[] = []
-  try { sites = (await $.mcp.call(server, 'getAccessibleAtlassianResources').then(mcpJson)) as typeof sites } catch (err) {
-    c.jiraWhy = `I couldn't use the Jira connection (${server}): ${String((err as Error)?.message ?? err).slice(0, 120)}`
-    return null
-  }
-  const wanted = c.jiraSite.replace(/^https?:\/\//, '').replace(/\/+$/, '')
-  const order = wanted ? [...sites].sort((a, b) => Number((b.url ?? '').includes(wanted)) - Number((a.url ?? '').includes(wanted))) : sites
-  for (const site of order) {
-    // The site that knows the project is the one.
-    const ok = await $.mcp.call(server, 'searchJiraIssuesUsingJql', { cloudId: site.id, jql: `project = "${project}"`, maxResults: 1, fields: ['status'] })
-      .then(r => { mcpJson(r); return true }).catch(() => false)
-    if (!ok) continue
-    await $.store.set(`jiraProject:${c.root}`, project)
-    c.jira = { kind: 'mcp', server, cloudId: site.id, project, url: site.url }
-    c.jiraWhy = ''
-    return c.jira
-  }
-  c.jiraWhy = `Jira is connected, but none of its ${sites.length} ${sites.length === 1 ? 'site knows' : 'sites know'} the project ${project}.`
-  return null
-}
-
-/** Issues for a JQL search, every page, through whichever way Jira is reached. */
-async function jiraSearch($: EngineInterface, c: Ctx, link: JiraLink, jql: string, fields: string[]): Promise<JiraIssue[]> {
-  if (link.kind === 'rest') {
-    const found: JiraIssue[] = []
-    let token: string | undefined
-    for (let n = 0; n < 10; n++) {
-      const r = (await getJson($, `${jiraBase(c)}/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}&fields=${fields.join(',')}&expand=changelog&maxResults=100${token ? `&nextPageToken=${encodeURIComponent(token)}` : ''}`, jiraAuth(c))) as { issues?: JiraIssue[]; nextPageToken?: string }
-      found.push(...(r.issues ?? []))
-      if (!r.nextPageToken) break
-      token = r.nextPageToken
-    }
-    return found
-  }
-  const out: JiraIssue[] = []
-  let next: string | undefined
-  for (let n = 0; n < 20; n++) {
-    const page = issuesFrom(mcpJson(await $.mcp.call(link.server, 'searchJiraIssuesUsingJql', {
-      cloudId: link.cloudId, jql, fields, maxResults: 25, ...(next ? { nextPageToken: next } : {}),
-    })))
-    out.push(...page.issues)
-    if (!page.next) break
-    next = page.next
-  }
-  return out
-}
-
-/** When this person's task reaches the logging status (Testing), offer to log their unlogged worked time. */
 /** What the panel shows of a task: its cost, models, prompts and the Testing part. */
 function taskFields(t: TaskCost | undefined): Pick<Work, 'taskUsd' | 'taskModels' | 'taskPrompts' | 'taskTestingUsd' | 'taskTestingPrompts'> {
   return { taskUsd: t?.usd ?? 0, taskModels: t?.models, taskPrompts: t?.prompts ?? 0, taskTestingUsd: t?.testingUsd ?? 0, taskTestingPrompts: t?.testingPrompts ?? 0 }
 }
 
-/** When I first saw this task in Testing (or done): its prompts from then on are work after the first try. */
-const testingKey = (c: Ctx, ticket: string) => `testing:${c.root}:${ticket}`
-
-async function checkLogOffer($: EngineInterface, c: Ctx, force = false) {
-  const w = await read($, work)
-  // For the task this session is on, or, between tasks, the last one it worked on: another task moves it on.
-  if (w.logOffer && !keepsOffer(w.logOffer.ticket, w.ticket)) await update($, work, x => ({ ...x, logOffer: undefined }))
-  const ticket = logTarget(w.ticket, c.lastTicket ?? w.logOffer?.ticket)
-  if (!w.isMeasured || !ticket || !JIRA_KEY.test(ticket)) return
-  const now = await $.clock.now()
-  if (!force && now - c.lastStatusCheck < 5 * 60_000) return
-  c.lastStatusCheck = now
-  const link = await findJira($, c).catch(() => null)
-  if (!link) return
-  let issue: { fields?: { status?: { name?: string; statusCategory?: { key?: string } } } }
-  try {
-    if (link.kind === 'rest') issue = (await getJson($, `${jiraBase(c)}/rest/api/3/issue/${ticket}?fields=status`, jiraAuth(c))) as typeof issue
-    else issue = ((await jiraSearch($, c, link, `key = ${ticket}`, ['status']))[0] ?? {}) as typeof issue
-  } catch { return }
-  const name = issue.fields?.status?.name ?? ''
-  const ready = isLogStatus(name, issue.fields?.status?.statusCategory?.key, c.o.logOnStatus || 'Testing')
-  if (ready && (await $.store.get(testingKey(c, ticket))) === undefined) await $.store.set(testingKey(c, ticket), now)
-  const worked = (await loadLedger($, c)).tasks[ticket]?.activeMs ?? 0
-  const logged = Number((await $.store.get(`logged:${c.root}:${ticket}`)) ?? 0)
-  const declined = (await $.store.get(declinedKey(c, ticket))) as number | undefined
-  const ms = ready ? logOfferMs(worked, logged, declined) : undefined
-  await update($, work, x => ({ ...x, logOffer: ms !== undefined && keepsOffer(ticket, x.ticket) ? { ticket, status: name, ms } : undefined }))
-}
-
-function declinedKey(c: Ctx, ticket: string) { return `logDeclined:${c.root}:${ticket}` }
-
-/** "Not now": remembered with the time worked so far, so the same offer doesn't come back. */
-async function declineLog($: EngineInterface, c: Ctx, ticket: string) {
-  const worked = (await loadLedger($, c)).tasks[ticket]?.activeMs ?? 0
-  await $.store.set(declinedKey(c, ticket), worked)
-  await update($, work, x => ({ ...x, logOffer: undefined }))
-}
-
-async function logWork($: EngineInterface, c: Ctx, offer: { ticket: string; ms: number }) {
-  await update($, work, x => ({ ...x, logOffer: x.logOffer && { ...x.logOffer, isBusy: true } }))
-  const now = await $.clock.now()
-  const seconds = worklogSeconds(offer.ms)
-  const note = 'Worked time counted by Pigment: time in sessions, pauses over 15 minutes left out.'
-  try {
-    const link = await findJira($, c)
-    if (!link) throw new Error('no Jira')
-    if (link.kind === 'mcp') {
-      mcpJson(await $.mcp.call(link.server, 'addWorklogToJiraIssue', {
-        cloudId: link.cloudId, issueIdOrKey: offer.ticket, timeSpent: timeSpentText(seconds),
-        started: jiraStarted(now - seconds * 1000), commentBody: note,
-      }))
-    } else {
-      const r = await $.http.fetch(`${jiraBase(c)}/rest/api/3/issue/${offer.ticket}/worklog`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json', ...jiraAuth(c) },
-        body: JSON.stringify({
-          timeSpentSeconds: seconds,
-          started: jiraStarted(now - seconds * 1000),
-          comment: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: note }] }] },
-        }),
-      })
-      if (!r.ok) throw new Error(`HTTP ${r.status}`)
-    }
-  } catch {
-    await update($, work, x => ({ ...x, logOffer: x.logOffer && { ...x.logOffer, isBusy: false } }))
-    $.ui.toast(`I couldn't log the time on ${offer.ticket} in Jira. Nothing was logged; try again in a moment.`)
-    return
-  }
-  const key = `logged:${c.root}:${offer.ticket}`
-  await $.store.set(key, Number((await $.store.get(key)) ?? 0) + offer.ms)
-  await update($, work, x => ({ ...x, logOffer: undefined }))
-  $.ui.toast(`Logged ${duration(seconds * 1000)} on ${offer.ticket} in Jira.`)
-}
-
-/** Writes `.pigment/sprints/<sprint>.md` and shows it in the sprint view. */
 /** Every line in this project's .pigment folder (every person's files), plus the ones still waiting to be sent. */
 async function localLines($: EngineInterface, c: Ctx): Promise<Line[]> {
   const dir = `${c.root}/.pigment`
   const files = (await $.fs.exists(dir)) ? (await $.fs.list(dir)).filter(f => f.kind === 'file' && f.name.endsWith('.jsonl')) : []
   const lines = (await Promise.all(files.map(f => $.fs.read(`${dir}/${f.name}`)))).flatMap(parseLines)
   return [...lines, ...(await loadQueue($, c))]
-}
-
-/** Per person and task: asked of the team server only when a summary is written. null: the server couldn't say. */
-async function peopleRows($: EngineInterface, c: Ctx): Promise<PersonTask[] | null> {
-  if (c.hasServer) {
-    try { return (await getJson($, `${c.server}/v1/people`, { authorization: `Bearer ${c.teamKey}` })) as PersonTask[] } catch { return null }
-  }
-  return c.status === 'local' ? peopleFrom(await localLines($, c)) : null
-}
-
-async function writeSummary($: EngineInterface, c: Ctx, name: string, tasks: TaskCost[], dates: { startDate?: string; endDate?: string }, hasEnded: boolean) {
-  const now = await $.clock.now()
-  const rows = await peopleRows($, c)
-  const people = rows ? peopleCost(rows, tasks.map(t => t.ticket)) : null
-  const sum = summaryMarkdown(name, tasks, { ...dates, hasEnded, writtenAt: now, people })
-  const path = `.pigment/sprints/${sprintSlug(name)}.md`
-  await $.fs.write(`${c.root}/${path}`, sum.text)
-  await update($, sprint, x => (x ? { ...x, summary: { name, path, text: sum.text, usd: sum.usd, prompts: sum.prompts, activeMs: sum.activeMs, hasEnded } } : x))
-  return path
 }
 
 /** Writes the handoff, saves and copies it, and puts the continuation message in the prompt box. */
@@ -297,31 +142,38 @@ async function loadConfig($: EngineInterface, c: Ctx) {
   c.config = parseConfig(text)
   const settingsServer = (c.o.serverUrl ?? '').trim().replace(/\/+$/, '')
   c.server = c.config?.serverUrl || settingsServer
-  // The key: Pigment's setting first, else the file the server setup (or a paste) left on this computer.
-  c.teamKey = c.o.teamKey ?? ''
-  if (!c.teamKey && c.server) {
-    const file = await keyFile($, c)
-    if (file && (await $.fs.exists(file).catch(() => false))) c.teamKey = (await $.fs.read(file).catch(() => '')).trim()
-  }
+  // The key: the file kept for this very server, else Pigment's own setting when it was given for this server too.
+  // The project's file names the server, so a key whose server isn't known waits for the person's word.
+  const home = await $.env.get('HOME')
+  c.teamKey = await keyIn($, keyPath(home, c.server))
+  const setting = (c.o.teamKey ?? '').trim()
+  if (!c.teamKey && setting && keyNameFrom(settingsServer) !== '' && keyNameFrom(settingsServer) === keyNameFrom(c.server)) c.teamKey = setting
+  c.hasOldKey = !c.teamKey && keyNameFrom(c.server) !== '' && (setting !== '' || (await keyIn($, oldKeyPath(home, c.server))) !== '')
   c.status = statusFor(c.config, { serverUrl: settingsServer, teamKey: c.teamKey })
   c.hasServer = c.status === 'cloud'
   c.jiraSite = c.config?.jira?.site || (c.o.jiraSite ?? '')
   c.jiraProject = c.config?.jira?.project || (c.o.jiraProject ?? '')
-  c.hasJira = !!(c.jiraSite && c.jiraProject && c.o.jiraEmail && c.o.jiraToken)
 }
 
-async function keyFile($: EngineInterface, c: Ctx): Promise<string | null> {
-  return keyPath(await $.env.get('HOME'), c.server)
+async function keyIn($: EngineInterface, file: string | null): Promise<string> {
+  if (!file || !(await $.fs.exists(file).catch(() => false))) return ''
+  return (await $.fs.read(file).catch(() => '')).trim()
+}
+
+/** "Yes, connect": the person says this is their team's server, so the key from an earlier version is kept for it. */
+async function useOldKey($: EngineInterface, c: Ctx) {
+  await saveKey($, c, (c.o.teamKey ?? '').trim() || (await keyIn($, oldKeyPath(await $.env.get('HOME'), c.server))))
 }
 
 /** A pasted key: checked with the server, then kept on this computer only (a file only you can read). */
 async function saveKey($: EngineInterface, c: Ctx, text: string) {
   const key = cleanKey(text)
   if (!key) { $.ui.toast("That doesn't look like a team key. It's one long line of letters and numbers."); return }
+  const name = keyNameFrom(c.server)
+  if (!name) { $.ui.toast("The team server's address has to start with https. Nothing was sent or saved."); return }
   const check = await $.http.fetch(`${c.server}/v1/live`, { headers: { authorization: `Bearer ${key}` } }).catch(() => null)
   if (!check) { $.ui.toast("I couldn't reach the team server just now. Nothing was saved; try again in a moment."); return }
   if (check.status === 401) { $.ui.toast("The team server didn't accept that key. Check it with whoever set up the project."); return }
-  const name = keyNameFrom(c.server)
   const r = await $.process.run(
     ['sh', '-c', 'umask 077; mkdir -p "$HOME/.pigment/keys" && cat > "$HOME/.pigment/keys/$1.txt"', 'sh', name],
     { stdin: key },
@@ -454,19 +306,11 @@ async function checkTeam($: EngineInterface, c: Ctx, force = false) {
   if (!force && now - c.teamCheckedAt < 5 * 60_000) return
   c.teamCheckedAt = now
   if (c.status === 'unchosen') return
-  const git = (args: string[]) => $.process.run(['git', ...args], { cwd: c.root }).catch(() => null)
-  const repo = await git(['rev-parse', '--is-inside-work-tree'])
-  if (!repo || repo.exitCode !== 0) return
+  const p = port($, c)
+  if ((await p.git(['rev-parse', '--is-inside-work-tree'])) === null) return
   await writeProjectSettings($, c)
-  const missing: string[] = []
-  for (const f of TEAM_FILES) {
-    if (!(await $.fs.exists(`${c.root}/${f}`))) continue
-    const pushed = await git(['rev-list', '-1', '--remotes', '--', f])
-    const changed = await git(['status', '--porcelain', '--', f])
-    // A git answer that didn't come back is no answer: never a reason to say the team can't see it.
-    if (!pushed || pushed.exitCode !== 0 || !changed || changed.exitCode !== 0) continue
-    if (!pushed.stdout.trim() || !!changed.stdout.trim()) missing.push(f)
-  }
+  const missing = await filesToShare(p, TEAM_FILES)
+  if (!missing) return
   const closedFor = (await $.store.get(teamClosedKey(c))) as string | undefined
   await update($, work, (x): Work => ({ ...x, teamMissing: missing, teamCardClosed: closedFor === missing.join('\n') }))
 }
@@ -550,223 +394,6 @@ async function getJson($: EngineInterface, url: string, headers: Record<string, 
   return JSON.parse(r.text) as unknown
 }
 
-type JiraSprint = { id: number; name: string; startDate?: string; endDate?: string; issues: SprintIssue[] }
-
-const SPRINT_FIELDS = ['summary', 'status', 'resolutiondate', 'timeoriginalestimate', 'statuscategorychangedate', 'assignee', 'customfield_10020']
-
-async function sprintIssues($: EngineInterface, c: Ctx, link: JiraLink, id: number): Promise<SprintIssue[]> {
-  if (link.kind === 'rest') {
-    const fields = 'summary,status,resolutiondate,timeoriginalestimate'
-    const page = (await getJson($, `${jiraBase(c)}/rest/agile/1.0/sprint/${id}/issue?fields=${fields}&expand=changelog&maxResults=200`, jiraAuth(c))) as { issues?: JiraIssue[] }
-    return (page.issues ?? []).map(sprintIssue)
-  }
-  return (await jiraSearch($, c, link, `sprint = ${id}`, SPRINT_FIELDS)).map(sprintIssue)
-}
-
-/** The open sprint's tickets from Jira, or null when there is none or Jira can't be reached. */
-async function jiraSprint($: EngineInterface, c: Ctx, link: JiraLink): Promise<JiraSprint | null> {
-  if (link.kind === 'mcp') {
-    const issues = await jiraSearch($, c, link, `project = "${link.project}" AND sprint in openSprints()`, SPRINT_FIELDS)
-    const s = openSprintFrom(issues)
-    return s ? { ...s, issues: issues.map(sprintIssue) } : null
-  }
-  const site = jiraBase(c)
-  const auth = jiraAuth(c)
-  const boards = (await getJson($, `${site}/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(link.project)}`, auth)) as { values?: { id: number }[] }
-  for (const b of boards.values ?? []) {
-    const sprints = (await getJson($, `${site}/rest/agile/1.0/board/${b.id}/sprint?state=active`, auth).catch(() => ({}))) as { values?: { id: number; name: string; startDate?: string; endDate?: string }[] }
-    const s = sprints.values?.[0]
-    if (!s) continue
-    return { id: s.id, name: s.name, startDate: s.startDate, endDate: s.endDate, issues: await sprintIssues($, c, link, s.id) }
-  }
-  return null
-}
-
-// ── Reports: a sprint or a month, whenever they're asked for ─────────
-
-const SPRINTS = '.pigment/sprints'
-/** Jira text inside a JQL string. */
-const quoted = (s: string) => `"${s.replace(/[\\"]/g, '\\$&')}"`
-
-/** What was spent between two moments, by day, task, model and person. */
-async function dayRows($: EngineInterface, c: Ctx, span: Span, isAsked = true): Promise<DayRow[]> {
-  if (!c.hasServer) return daysFrom(await localLines($, c), span)
-  const tz = -new Date(span.from).getTimezoneOffset()
-  try {
-    return (await getJson($, `${c.server}/v1/days?from=${Math.trunc(span.from)}&to=${Math.ceil(span.to)}&tz=${tz}`, { authorization: `Bearer ${c.teamKey}` })) as DayRow[]
-  } catch (err) {
-    if (String((err as Error)?.message) === 'HTTP 404') {
-      await serverIsOld($, c, isAsked)
-      throw new Error("Your team server is out of date, so I can't make this report yet. Pigment's panel has a button to update it.")
-    }
-    throw new Error("I couldn't reach the team server just now.")
-  }
-}
-
-type Built = { data: ReportData; now: Period; titles: Map<string, string>; info?: SprintInfo }
-
-/** One sprint with everything a report needs: its span, its tasks from Jira and what was spent in it. */
-async function loadSprint($: EngineInterface, c: Ctx, link: JiraLink, sprints: SprintInfo[], s: SprintInfo, now: number): Promise<SprintPeriod> {
-  const span = sprintSpan(sprints, s, now)
-  const [raw, rows] = await Promise.all([jiraSearch($, c, link, `sprint = ${s.id}`, SPRINT_FIELDS), dayRows($, c, span)])
-  return { id: s.id, raw, startDate: s.startDate!, name: s.name, span, issues: raw.map(sprintIssue), rows }
-}
-
-async function buildSprint($: EngineInterface, c: Ctx, which: string): Promise<Built> {
-  const now = await $.clock.now()
-  const link = await findJira($, c, true)
-  if (!link?.project) throw new Error(c.jiraWhy || "I need Jira to know the sprint's tasks, and I can't see it in this session.")
-  const project = `project = ${quoted(link.project)}`
-  let sprints = sprintsFrom(await jiraSearch($, c, link, `${project} AND sprint is not EMPTY AND updated >= -120d ORDER BY updated DESC`, ['customfield_10020']))
-  let info = pickSprint(sprints, which)
-  if (!info && which) {
-    // An older one: ask Jira for it by name.
-    const name = /^\d+$/.test(which) ? `Sprint ${which}` : which
-    sprints = [...sprints, ...sprintsFrom(await jiraSearch($, c, link, `${project} AND sprint = ${quoted(name)}`, ['customfield_10020']).catch(() => []))]
-    info = pickSprint(sprints, which)
-  }
-  if (!info) throw new Error(which ? `I can't find ${/^\d+$/.test(which) ? `Sprint ${which}` : `a sprint called ${which}`} in Jira.` : `I can't see a sprint in ${link.project}. /pigment month shows the month instead.`)
-  const picked = info
-  const start = Date.parse(picked.startDate!)
-  const before = sprints.filter(s => s.id !== picked.id && s.completeDate && Date.parse(s.startDate!) < start).slice(-5)
-  const [period, ...earlier] = await Promise.all([picked, ...before].map(s => loadSprint($, c, link, sprints, s, now)))
-  const titles = new Map(earlier.flatMap(e => e.issues.map(i => [i.key, i.summary ?? ''] as const)))
-  return { data: sprintReport(period!, earlier, projectName(c), jiraSite(c, link)), now: period!, titles, info: picked }
-}
-
-async function buildMonth($: EngineInterface, c: Ctx, which: string): Promise<Built> {
-  const now = await $.clock.now()
-  const m = monthFrom(which, now)
-  if (!m) throw new Error(`I don't know the month "${which}". Try /pigment month november, or 2026-11.`)
-  const span = monthSpan(m, now)
-  if (span.from > now) throw new Error(`${monthName(m)} hasn't started yet.`)
-  const rows = await dayRows($, c, span)
-  // Without Jira it still says what the month cost, only without titles or what finished.
-  const link = await findJira($, c, true).catch(() => null)
-  const iso = (y: number, mo: number) => { const d = new Date(y, mo, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01` }
-  const raw: JiraIssue[] = []
-  if (link?.project) {
-    raw.push(...await jiraSearch($, c, link, `project = ${quoted(link.project)} AND ((statusCategory = Done AND statusCategoryChangedDate >= "${iso(m.year, m.month)}" AND statusCategoryChangedDate < "${iso(m.year, m.month + 1)}") OR statusCategory = "In Progress")`, SPRINT_FIELDS))
-    const known = new Set(raw.map(i => i.key))
-    const missing = [...new Set(rows.map(r => r.ticket))].filter(t => JIRA_KEY.test(t) && !known.has(t))
-    if (missing.length) raw.push(...await jiraSearch($, c, link, `key in (${missing.slice(0, 100).join(', ')})`, SPRINT_FIELDS).catch(() => []))
-  }
-  const issues = raw.map(sprintIssue)
-  const all = c.hasServer
-    ? (await getJson($, `${c.server}/v1/tasks`, { authorization: `Bearer ${c.teamKey}` })) as TaskCost[]
-    : fromLines(await localLines($, c)).tasks
-  const earlier = await Promise.all([5, 4, 3, 2, 1].map(async n => {
-    const d = new Date(m.year, m.month - n, 1)
-    const em = { year: d.getFullYear(), month: d.getMonth() }
-    const es = monthSpan(em, now)
-    return { name: monthName(em), span: es, issues: [], rows: await dayRows($, c, es) }
-  }))
-  const period: Period = { name: monthName(m), span, issues, rows }
-  return {
-    data: monthReport(period, earlier, new Map(all.map(t => [t.ticket, t.usd])), projectName(c), link ? jiraSite(c, link) : ''),
-    now: period, titles: new Map(issues.map(i => [i.key, i.summary ?? ''])),
-  }
-}
-
-/** The last sprints side by side, for the team or with a tab per developer. */
-async function buildEvolution($: EngineInterface, c: Ctx, isPeople: boolean): Promise<EvolutionData> {
-  const now = await $.clock.now()
-  const link = await findJira($, c, true)
-  if (!link?.project) throw new Error(c.jiraWhy || "I need Jira to know each sprint's tasks, and I can't see it in this session.")
-  const sprints = sprintsFrom(await jiraSearch($, c, link, `project = ${quoted(link.project)} AND sprint is not EMPTY AND updated >= -120d ORDER BY updated DESC`, ['customfield_10020']))
-  if (!sprints.length) throw new Error(`I can't see a sprint in ${link.project}, so there's nothing to compare. /pigment month shows a month instead.`)
-  const tasks = c.hasServer
-    ? (await getJson($, `${c.server}/v1/tasks`, { authorization: `Bearer ${c.teamKey}` }).catch(() => { throw new Error("I couldn't reach the team server just now.") })) as TaskCost[]
-    : fromLines(await localLines($, c)).tasks
-  const firstAt = tasks.reduce((n, t) => Math.min(n, t.firstAt ?? Infinity), Infinity)
-  if (!Number.isFinite(firstAt)) throw new Error("I haven't counted anything in this project yet.")
-  const { fit, left } = comparable(sprints, firstAt, now)
-  if (!fit.length) throw new Error("No sprint has been counted from its first day yet. The next one you start will be.")
-  const periods = await Promise.all(fit.map(s => loadSprint($, c, link, sprints, s, now)))
-  return evolutionReport(periods, left, firstAt, projectName(c), jiraSite(c, link), isPeople)
-}
-
-function projectName(c: Ctx): string { return c.root.replace(/\/+$/, '').split('/').pop() || 'Project' }
-function jiraSite(c: Ctx, link: JiraLink): string { return link.kind === 'rest' ? jiraBase(c) : link.url ?? '' }
-
-async function template($: EngineInterface, page: 'sprint' | 'people' | 'evolution'): Promise<string> {
-  const read = (f: string) => $.fs.read(`${$.plugin.root}/report/${f}`)
-  return brandPage(await read(`${page}.html`), await read('brand.css'))
-}
-
-/** Writes the page and the Markdown summary next to each other in `.pigment/sprints/`, and shows them in the sprint view. */
-async function saveReport($: EngineInterface, c: Ctx, b: Built): Promise<string> {
-  const page = `${SPRINTS}/${sprintSlug(b.data.name)}.html`
-  await $.fs.write(`${c.root}/${page}`, fillPage(await template($, 'sprint'), b.data))
-  if (b.data.kind === 'month') return page
-  const cost = new Map(costsFrom(b.now.rows).map(t => [t.ticket, t]))
-  const blank = (ticket: string) => ({ ticket, usd: 0, prompts: 0, activeMs: 0, models: {} })
-  const done = new Set(b.data.tasks.filter(t => t.isDone).map(t => t.key))
-  const tasks: TaskCost[] = b.now.issues.map(i => ({ ...(cost.get(i.key) ?? blank(i.key)), lastAt: 0, summary: i.summary, estimateMs: i.estimateMs, stage: done.has(i.key) ? 'done' : i.stage === 'todo' ? 'todo' : 'doing' }))
-  const own = new Set(tasks.map(t => t.ticket))
-  for (const [k, t] of cost) if (!own.has(k)) tasks.push({ ...t, lastAt: 0, summary: b.titles.get(k) })
-  const hasEnded = !b.data.isOpen
-  const sum = summaryMarkdown(b.data.name, tasks, {
-    startDate: b.data.from, endDate: b.data.to, hasEnded, writtenAt: await $.clock.now(), own,
-    people: peopleCost(b.now.rows, tasks.map(t => t.ticket), [...done]),
-  })
-  const path = `${SPRINTS}/${sprintSlug(b.data.name)}.md`
-  await $.fs.write(`${c.root}/${path}`, sum.text)
-  await update($, sprint, x => (x ? { ...x, summary: { name: b.data.name, path, page, text: sum.text, usd: sum.usd, prompts: sum.prompts, activeMs: sum.activeMs, hasEnded } } : x))
-  return page
-}
-
-/** The per-person page goes in the person's own home folder, readable only by them: names don't belong in the repository. */
-async function savePeople($: EngineInterface, c: Ctx, b: Built): Promise<string> {
-  const html = fillPage(await template($, 'people'), peopleReport(b.data, b.now.rows, b.titles))
-  return saveAtHome($, `${sprintSlug(projectName(c))}-${sprintSlug(b.data.name)}-people.html`, html)
-}
-
-/** The evolution page: the team's next to the sprint reports, the one with names at home like the other. */
-async function saveEvolution($: EngineInterface, c: Ctx, d: EvolutionData): Promise<string> {
-  const html = fillPage(await template($, 'evolution'), d)
-  if (d.isPeople) return saveAtHome($, `${sprintSlug(d.project)}-evolution-people.html`, html)
-  const path = `${c.root}/${SPRINTS}/evolution.html`
-  await $.fs.write(path, html)
-  return path
-}
-
-async function saveAtHome($: EngineInterface, file: string, html: string): Promise<string> {
-  const home = await $.env.get('HOME')
-  const r = home ? await $.process.run(
-    ['sh', '-c', 'umask 077; mkdir -p "$HOME/.pigment/reports" && cat > "$HOME/.pigment/reports/$1"', 'sh', file], { stdin: html },
-  ).catch(() => null) : null
-  if (!r || r.exitCode !== 0) throw new Error("I couldn't save the per-person report on this computer.")
-  return `${home}/.pigment/reports/${file}`
-}
-
-/** Opens a page in the person's browser; false where there is none to open (a remote machine, say). */
-async function openPage($: EngineInterface, path: string): Promise<boolean> {
-  const r = await $.process.run(['sh', '-c', 'if command -v open >/dev/null 2>&1; then open "$1"; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$1"; else exit 1; fi', 'sh', path]).catch(() => null)
-  return !!r && r.exitCode === 0
-}
-
-async function openedText($: EngineInterface, what: string, path: string): Promise<string> {
-  return (await openPage($, path)) ? `${what} is open in your browser. It's saved in ${path}.` : `${what} is saved in ${path}. I couldn't open it from here.`
-}
-
-/** "/pigment sprint 23", "/pigment sprint 23 people", "/pigment month", "/pigment evolution": builds it, saves it, opens it. Says how it went. */
-async function runReport($: EngineInterface, c: Ctx, ask: ReportAsk): Promise<string> {
-  try {
-    if (ask.kind === 'evolution') {
-      if (ask.which && ask.which !== 'team') return 'There are two: /pigment evolution for the team, and /pigment evolution people, with a tab for each developer.'
-      const path = await saveEvolution($, c, await buildEvolution($, c, ask.isPeople))
-      return openedText($, ask.isPeople ? "Each developer's evolution" : "The team's evolution", path)
-    }
-    const b = await (ask.kind === 'sprint' ? buildSprint($, c, ask.which) : buildMonth($, c, ask.which))
-    const path = ask.isPeople ? await savePeople($, c, b) : `${c.root}/${await saveReport($, c, b)}`
-    const what = ask.isPeople ? `Cost by person for ${b.data.name}` : `${b.data.name}${b.data.isOpen ? ' so far' : ''}`
-    return openedText($, what, path)
-  } catch (err) {
-    return String((err as Error)?.message ?? err).slice(0, 300)
-  }
-}
-
 /** Background work that outlives its session has nowhere left to write: let it go. */
 function quietly() { /* nothing to tell anyone */ }
 
@@ -779,90 +406,65 @@ async function refreshSprint($: EngineInterface, c: Ctx): Promise<void> {
 
 async function doRefresh($: EngineInterface, c: Ctx) {
   void checkTeam($, c).catch(quietly)
-  const now = await $.clock.now()
-  let note: string | undefined
-  let js: JiraSprint | null = null
-  const link = await findJira($, c).catch(() => null)
-  try { js = link?.project ? await jiraSprint($, c, link) : null } catch (err) {
-    note = `I couldn't read the sprint from Jira just now (${String((err as Error)?.message ?? err).slice(0, 120)}). Showing the last two weeks instead.`
-  }
-  if (!link && c.jiraWhy && !note) note = c.jiraWhy
-  if (link?.project && !js && !note) note = "I can't see an open sprint yet. Costs are still counted by task."
-
-  let costs: TaskCost[]
-  let others: TaskCost[] = []
-  let live: LiveSession[]
-  let quietPool: LiveSession[] = []
-  if (c.hasServer) {
-    try {
-      const h = { authorization: `Bearer ${c.teamKey}` }
-      costs = (await getJson($, `${c.server}/v1/tasks`, h)) as TaskCost[]
-      live = (await getJson($, `${c.server}/v1/live`, h)) as LiveSession[]
-      quietPool = live
-    } catch {
-      note = "I couldn't reach the team server just now. I'll try again in a moment."
-      const l = await loadLedger($, c)
-      costs = Object.values(l.tasks)
-      live = Object.values(l.sessions)
-    }
-  } else if (c.status === 'local') {
-    // Every person's files in this project's .pigment folder, plus this computer's live sessions.
-    const fromFiles = fromLines(await localLines($, c))
-    costs = fromFiles.tasks
-    const mine = Object.values((await loadLedger($, c)).sessions)
-    live = [...mine, ...fromFiles.sessions.filter(f => !mine.some(m => m.session === f.session))]
-    quietPool = mine // only this computer knows which of its sessions ended
-  } else {
-    const l = await loadLedger($, c)
-    costs = Object.values(l.tasks)
-    live = Object.values(l.sessions)
-    quietPool = live
-  }
-  // The open sprint's own money: from its start, so "No ticket" doesn't bring in every sprint before it.
-  const start = js?.startDate ? Date.parse(js.startDate) : NaN
-  const spent = Number.isNaN(start) ? null : await dayRows($, c, { from: start, to: now + 1, isOpen: true }, false).catch(() => null)
-  if (js && spent) {
-    const inSprint = new Map(costsFrom(spent).map(t => [t.ticket, t]))
-    const own = new Set(js.issues.map(i => i.key))
-    costs = costs.filter(t => own.has(t.ticket) || inSprint.has(t.ticket)).map(t => ({ ...t, usd: 0, prompts: 0, models: undefined, modelPrompts: undefined, testingUsd: undefined, testingPrompts: undefined, ...(inSprint.has(t.ticket) ? { usd: inSprint.get(t.ticket)!.usd, prompts: inSprint.get(t.ticket)!.prompts, models: inSprint.get(t.ticket)!.models, modelPrompts: inSprint.get(t.ticket)!.modelPrompts, testingUsd: inSprint.get(t.ticket)!.testingUsd, testingPrompts: inSprint.get(t.ticket)!.testingPrompts } : {}) }))
-    others = costs.filter(t => !own.has(t.ticket) && t.ticket !== NO_TICKET)
-  }
-  const tasks = [...sprintRows(costs, js?.issues ?? null, now), ...others]
-  const next: Sprint = {
-    name: js?.name,
-    source: js ? 'jira' : 'recent',
-    where: c.hasServer ? 'team' : 'this computer',
-    tasks,
-    total: tasks.reduce((n, t) => n + t.usd, 0),
-    live: liveFrom(live, now),
-    quiet: openQuiet(quietFrom(quietPool, now), tasks),
-    updatedAt: now,
-    note,
-  }
-  await update($, sprint, x => ({ ...next, summary: x?.summary }))
+  const p = port($, c)
+  const got = await gatherSprint(p, c)
+  await update($, sprint, x => ({ ...got.sprint, summary: x?.summary }))
 
   // "Pigment · Brush · Sprint 22" while a sprint is open; "Pigment · Brush · The sprint" otherwise.
-  const title = paneTitle('manager', c.root, js?.name)
+  const title = paneTitle('manager', c.root, got.sprint.name)
   if (title !== c.title) {
     c.title = title
     void $.ui.open({ id: PANE, title })
   }
 
-  // A sprint that was open last time and isn't now has ended: write its summary once.
-  if (link?.project && !note) {
-    const seenKey = `sprintSeen:${c.root}`
-    const seen = (await $.store.get(seenKey)) as { id: number; name: string; startDate?: string; endDate?: string } | undefined
-    if (seen && seen.id !== js?.id && !(await $.store.get(`summarized:${c.root}:${seen.id}`))) {
-      try {
-        const b = await buildSprint($, c, seen.name).catch(() => null)
-        // A server that can't count by day yet still gets the plain summary.
-        const path = b && !b.data.isOpen ? await saveReport($, c, b) : await writeSummary($, c, seen.name, sprintRows(costs, await sprintIssues($, c, link, seen.id), now), seen, true)
-        await $.store.set(`summarized:${c.root}:${seen.id}`, true)
-        $.ui.toast(`${seen.name} has ended. Its report is in ${path}; /pigment ${seen.name.toLowerCase()} opens it any time.`)
-      } catch { /* try again next refresh */ }
-    }
-    if (js) await $.store.set(seenKey, { id: js.id, name: js.name, startDate: js.startDate, endDate: js.endDate })
+  const ended = await closeEnded(p, c, got)
+  if (ended) {
+    await showSummary($, ended.summary)
+    $.ui.toast(ended.said)
   }
+}
+
+async function showSummary($: EngineInterface, summary: SprintSummary | undefined) {
+  if (summary) await update($, sprint, x => (x ? { ...x, summary } : x))
+}
+
+/** A report asked for by command or button: built, saved and opened; says how it went. */
+async function report($: EngineInterface, c: Ctx, args: string): Promise<string> {
+  const { said, summary } = await runReport(port($, c), c, reportAsk(args)!)
+  await showSummary($, summary)
+  return said
+}
+
+/** Opens a page in the person's browser; false where there is none to open (a remote machine, say). */
+async function openPage($: EngineInterface, path: string): Promise<boolean> {
+  const r = await $.process.run(['sh', '-c', 'if command -v open >/dev/null 2>&1; then open "$1"; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$1"; else exit 1; fi', 'sh', path]).catch(() => null)
+  return !!r && r.exitCode === 0
+}
+
+/** When this person's task reaches the logging status (Testing), offer to log their unlogged worked time. */
+async function checkLogOffer($: EngineInterface, c: Ctx, force = false) {
+  const w = await read($, work)
+  // For the task this session is on, or, between tasks, the last one it worked on: another task moves it on.
+  if (w.logOffer && !keepsOffer(w.logOffer.ticket, w.ticket)) await update($, work, x => ({ ...x, logOffer: undefined }))
+  const ticket = logTarget(w.ticket, c.lastTicket ?? w.logOffer?.ticket)
+  if (!w.isMeasured || !ticket || !JIRA_KEY.test(ticket)) return
+  const now = await $.clock.now()
+  if (!force && now - c.lastStatusCheck < 5 * 60_000) return
+  c.lastStatusCheck = now
+  const offer = await logOffer(port($, c), c, ticket)
+  if (offer !== null) await update($, work, x => ({ ...x, logOffer: offer && keepsOffer(ticket, x.ticket) ? offer : undefined }))
+}
+
+async function pressLog($: EngineInterface, c: Ctx, offer: { ticket: string; ms: number }) {
+  await update($, work, x => ({ ...x, logOffer: x.logOffer && { ...x.logOffer, isBusy: true } }))
+  const { isLogged, said } = await logWork(port($, c), c, offer)
+  await update($, work, x => ({ ...x, logOffer: isLogged ? undefined : x.logOffer && { ...x.logOffer, isBusy: false } }))
+  $.ui.toast(said)
+}
+
+async function pressNotNow($: EngineInterface, c: Ctx, ticket: string) {
+  await declineLog(port($, c), c, ticket)
+  await update($, work, x => ({ ...x, logOffer: undefined }))
 }
 
 async function beat($: EngineInterface, c: Ctx, w: Work) {
@@ -906,8 +508,7 @@ export const register: Register = (on, options) => {
     person: (o.person ?? '').trim() || 'me',
     server,
     teamKey,
-    hasServer: server !== '' && teamKey !== '',
-    hasJira: false,
+    hasServer: false,
     root: '',
     sessionId: '',
     lastBeat: 0,
@@ -919,6 +520,9 @@ export const register: Register = (on, options) => {
     jiraLookedAt: -Infinity,
     jiraWhy: '',
     lastStatusCheck: 0,
+    hasOldKey: false,
+    command: '/pigment',
+    ticketNow: async () => NO_TICKET,
     ticket: NO_TICKET,
     ticketRoot: '',
     teamCheckedAt: -Infinity,
@@ -929,6 +533,7 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     c.root = await $.session.root()
     c.sessionId = await $.session.id()
+    c.ticketNow = async () => (await read($, work)).ticket
     const own = await $.store.get(viewKey(c))
     if (own === 'manager' || own === 'developer') c.role = own
     if (!(c.o.person ?? '').trim()) {
@@ -961,7 +566,7 @@ export const register: Register = (on, options) => {
       contextPercent: prev.sessionId === c.sessionId ? prev.contextPercent : (startUsage ? fillPercent(startUsage.context, c.compactAt) : undefined),
       isMeasured, folder: c.folder, role: c.role, ticket, heldTicket: c.heldTicket, ...taskFields(l.tasks[ticket]),
       storage: c.status, serverUrl: c.server || undefined, waiting,
-      storageCard: (c.status === 'unchosen' || c.status === 'cloud-needs-key') && !hidden ? 'ask' : 'hidden',
+      storageCard: (c.status === 'unchosen' || c.status === 'cloud-needs-key') && (!hidden || c.hasOldKey) ? 'ask' : 'hidden',
     }))
 
     await $.command.register({ name: 'pigment', description: "Show what your work, your task and the sprint cost; manager or developer switches this session's view; sprint 23 opens any sprint's report; evolution compares the last sprints", argumentHint: 'manager | developer | sprint 23 | sprint 23 people | month | evolution | evolution people' })
@@ -973,8 +578,7 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'pigment' }, async ($, e) => {
     const args = (e as { args?: string }).args ?? ''
-    const report = reportAsk(args)
-    if (report) return { text: await runReport($, c, report) }
+    if (reportAsk(args)) return { text: await report($, c, args) }
     // "/pigment manager" or "/pigment developer": this session's view only. Other sessions, and the View
     // setting in /config (the default for new sessions), stay as they are.
     const asked = viewFrom((e as { args?: string }).args ?? '')
@@ -1277,6 +881,16 @@ export const register: Register = (on, options) => {
           </Box>
         </Box>
       )
+    } else if (w0.isMeasured && w0.storageCard !== 'hidden' && w0.storage === 'cloud-needs-key' && c.hasOldKey) {
+      storageCard = cloudCard([
+        <Text bold>Is this your team's server?</Text>,
+        <Text dimColor>This project sends its numbers to {host}. I have a team key on this computer, but it was saved before I noted which server a key is for, and I only send it where you say.</Text>,
+        <Text dimColor>If you don't know that address, press Not now and ask whoever set up the project. I keep counting here meanwhile.</Text>,
+        <Box gap={1}>
+          <Button key="key-trust" variant="primary" label="Yes, connect" onPress={() => useOldKey($, c)} />
+          <Button key="storage-later" label="Not now" onPress={() => setCard('hidden')} />
+        </Box>,
+      ])
     } else if (w0.isMeasured && w0.storageCard !== 'hidden' && w0.storage === 'cloud-needs-key' && c.role === 'manager') {
       storageCard = (
         <Box flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
@@ -1376,18 +990,20 @@ export const register: Register = (on, options) => {
           <Text dimColor size="footnote">Worked time is time in sessions; pauses over 15 minutes are left out.</Text>,
           <Box flexDirection="row" gap={1}>
             <Button key="log-it" variant="primary" label={w0.logOffer.isBusy ? 'Logging…' : 'Log it in Jira'}
-              onPress={() => { const o = w0.logOffer; return o && !o.isBusy ? logWork($, c, o) : undefined }} />
-            <Button key="log-later" label="Not now" onPress={() => { const o = w0.logOffer; return o ? declineLog($, c, o.ticket) : undefined }} />
+              onPress={() => { const o = w0.logOffer; return o && !o.isBusy ? pressLog($, c, o) : undefined }} />
+            <Button key="log-later" label="Not now" onPress={() => { const o = w0.logOffer; return o ? pressNotNow($, c, o.ticket) : undefined }} />
           </Box>,
         ], AMBER_SOFT)
     // ── Manager: The sprint ──────────────────────────────────────────
     if (c.role === 'manager') {
+      const s = await read($, sprint)
       const isMe = (p: string) => p === 'me' || p === c.person
       // A report takes a few seconds of Jira, longer than a press may hold: the press only starts it.
       const askReport = (args: string) => {
         $.ui.toast('Putting the report together…')
-        $.clock.after(0, () => void runReport($, c, reportAsk(args)!).then(t => $.ui.toast(t)))
+        $.clock.after(0, () => void report($, c, args).then(t => $.ui.toast(t)))
       }
+      const hasJira = s?.source === 'jira' || !!c.jira || !!(c.o.jiraSite && c.o.jiraEmail && c.o.jiraToken)
       const missing = w0.isMeasured && w0.storageCard !== 'cloud-done' ? (w0.teamMissing ?? []) : []
       const teamFilesCard = missing.length > 0 && !w0.teamCardClosed ? (
         <Box flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
@@ -1404,7 +1020,6 @@ export const register: Register = (on, options) => {
           </Box>
         </Box>
       ) : null
-      const s = await read($, sprint)
       if (!s) return <Text dimColor>Gathering the sprint…</Text>
       const now = await $.clock.now()
       const title = s.name ? `${s.name} so far` : 'The last two weeks'
@@ -1510,11 +1125,11 @@ export const register: Register = (on, options) => {
             heading('Reports'),
             <Box flexDirection="row" flexWrap="wrap" gap={1}>
               {s.name ? <Button key="report-now" label={s.name} onPress={() => askReport('sprint')} /> : null}
-              {s.source === 'jira' || c.jira || c.hasJira ? <Button key="report-last" label="Last sprint" onPress={() => askReport('sprint last')} /> : null}
+              {hasJira ? <Button key="report-last" label="Last sprint" onPress={() => askReport('sprint last')} /> : null}
               <Button key="report-month" label="This month" onPress={() => askReport('month')} />
               <Button key="report-people" label="By person" onPress={() => askReport(s.name ? 'sprint people' : 'month people')} />
-              {s.source === 'jira' || c.jira || c.hasJira ? <Button key="report-evolution" label="Evolution" onPress={() => askReport('evolution')} /> : null}
-              {s.source === 'jira' || c.jira || c.hasJira ? <Button key="report-evolution-people" label="Evolution by developer" onPress={() => askReport('evolution people')} /> : null}
+              {hasJira ? <Button key="report-evolution" label="Evolution" onPress={() => askReport('evolution')} /> : null}
+              {hasJira ? <Button key="report-evolution-people" label="Evolution by developer" onPress={() => askReport('evolution people')} /> : null}
             </Box>,
             <Text dimColor size="caption">Any sprint, any time: /pigment sprint 23, or /pigment sprint 23 people.</Text>,
           ])}

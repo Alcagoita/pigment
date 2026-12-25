@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { modelLines, fromLines, activeFor, addPrompt, climbRatio, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS, resumePrompt } from '../core/lib'
-import { issuesFrom, jiraServerFrom, mcpJson, promptTitle, REMINDER_COMMAND, shareRequest, withPigment } from '../hooks/claude'
+import { issuesFrom, jiraServerFrom, mcpJson } from '../core/jira'
+import { promptTitle, REMINDER_COMMAND, shareRequest, withPigment } from '../hooks/claude'
 import { figureCells, figureSvg } from '../core/figures'
 import { comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthReport, monthSpan, peopleReport, pickSprint, reportAsk, sprintReport, sprintSpan, sprintsFrom } from '../core/report'
 import type { DayRow, SprintInfo } from '../core/report'
@@ -229,7 +230,7 @@ test('"In my cloud": one button runs the setup Pigment ships, and the project is
       ran = argv
       // What the script leaves behind: the project's config and the key on this computer.
       files.set('/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'cloud', serverUrl: 'https://pigment-app.team.workers.dev' }))
-      files.set('/home/t/.pigment/keys/pigment-app.txt', 'k3y-0123456789abcdef\n')
+      files.set('/home/t/.pigment/keys/pigment-app.team.workers.dev.txt', 'k3y-0123456789abcdef\n')
       return { exitCode: 0 }
     },
   })
@@ -245,6 +246,29 @@ test('"In my cloud": one button runs the setup Pigment ships, and the project is
   expect(await ui.find({ type: 'Text', text: /^Your team server is ready$/ })).toBeTruthy()
   await ui.press({ key: 'storage-done' })
   expect(await ui.find({ type: 'Text', text: /team server is ready/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a key is never sent to a server only because a project names it: the person says it is theirs first', async ($, on) => {
+  // The key an earlier version saved for pigment-app on the team's account, and a project naming a look-alike.
+  const files = new Map([
+    ['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'cloud', serverUrl: 'https://pigment-app.someone-else.workers.dev' })],
+    ['/home/t/.pigment/keys/pigment-app.txt', 'k3y-0123456789abcdef\n'],
+  ])
+  const posts: string[] = []
+  engine(on, 'KAN-55-invite', { usd: 0, percent: 10 }, files, posts, { fetch: () => [] })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'Hello' } as never)
+  await $.turn.complete(finish)
+  expect(posts.filter(p => p.includes('someone-else'))).toEqual([])
+  const ui = await $.ui.mount({ ...pane('Pigment · app · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Is this your team's server\?$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /sends its numbers to pigment-app\.someone-else\.workers\.dev/ })).toBeTruthy()
+  // Said to be theirs: checked, kept for that address, connected.
+  await ui.press({ key: 'key-trust' })
+  expect(files.get('/home/t/.pigment/keys/pigment-app.someone-else.workers.dev.txt')).toBe('k3y-0123456789abcdef')
+  expect(posts.some(p => p.startsWith('https://pigment-app.someone-else.workers.dev/v1/prompt'))).toBe(true)
+  expect(await ui.find({ type: 'Text', text: /Is this your team's server/ })).toBeFalsy()
   await ui.unmount()
 })
 
@@ -282,7 +306,7 @@ test('a developer joining a cloud project sees Developer setup and counts meanwh
   await ui.unmount()
 })
 
-test('with the team key, prompts go to the team server, waiting ones first', { options: { teamKey: 'k3y', person: 'Ana' } }, async ($, on) => {
+test('with the team key, prompts go to the team server, waiting ones first', { options: { teamKey: 'k3y', serverUrl: 'https://pigment.team.example', person: 'Ana' } }, async ($, on) => {
   const cost = { usd: 0, percent: 10 }
   const files = new Map([['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'cloud', serverUrl: 'https://pigment.team.example/' })]])
   const posts: string[] = []
@@ -726,7 +750,7 @@ test('a git that fails is no answer: no card', { options: { role: 'manager' } },
 
 test('a name from git settings when Your name is empty; it reads as You in the manager view', { options: { role: 'manager' } }, async ($, on) => {
   const posts: string[] = []
-  const files = new Map([['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'cloud', serverUrl: 'https://pigment-app.team.workers.dev' })], ['/home/t/.pigment/keys/pigment-app.txt', 'k3y-0123456789abcdef\n']])
+  const files = new Map([['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'cloud', serverUrl: 'https://pigment-app.team.workers.dev' })], ['/home/t/.pigment/keys/pigment-app.team.workers.dev.txt', 'k3y-0123456789abcdef\n']])
   let copied = ''
   engine(on, 'KAN-55-invite', { usd: 0.5, percent: 10 }, files, posts, {
     git: { config: { stdout: 'Ana Lima\n' } },
@@ -883,7 +907,7 @@ test('a month, for a team without sprints', () => {
   expect(monthSpan({ year: 2026, month: 10 }, now).isOpen).toBe(false)
 })
 
-const REPORT_FILES = () => new Map([['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'cloud', serverUrl: 'https://pigment-app.team.workers.dev' })], ['/home/t/.pigment/keys/pigment-app.txt', 'k3y-0123456789abcdef\n']])
+const REPORT_FILES = () => new Map([['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'cloud', serverUrl: 'https://pigment-app.team.workers.dev' })], ['/home/t/.pigment/keys/pigment-app.team.workers.dev.txt', 'k3y-0123456789abcdef\n']])
 const jira23 = (tool: string, args: Record<string, unknown>) => {
   if (tool === 'getAccessibleAtlassianResources') return [{ id: 'cloud-1', url: 'https://team.atlassian.net' }]
   const jql = String(args.jql)
@@ -1307,7 +1331,7 @@ test('under the manager, one developer figure per person working on the project,
 const CLOUD = JSON.stringify({ version: 1, storage: 'cloud', serverUrl: 'https://pigment-brush.team.workers.dev' })
 
 test('the key the setup saved on this computer connects by itself, no card', { options: { role: 'manager' } }, async ($, on) => {
-  const files = new Map([['/work/app/.pigment/config.json', CLOUD], ['/home/t/.pigment/keys/pigment-brush.txt', 'k3y-0123456789abcdef\n']])
+  const files = new Map([['/work/app/.pigment/config.json', CLOUD], ['/home/t/.pigment/keys/pigment-brush.team.workers.dev.txt', 'k3y-0123456789abcdef\n']])
   const posts: string[] = []
   engine(on, 'develop', { usd: 0, percent: 10 }, files, posts)
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
@@ -1329,7 +1353,7 @@ test('a developer pastes the team key: checked, saved on this computer, connecte
   expect(runs.length).toBe(1)
   expect(runs[0]!.stdin).toBe('k3y-0123456789abcdef')       // the key goes in on stdin,
   expect(runs[0]!.argv.join(' ')).not.toMatch(/k3y-/)        // never on the command line
-  expect(runs[0]!.argv[runs[0]!.argv.length - 1]).toBe('pigment-brush')
+  expect(runs[0]!.argv[runs[0]!.argv.length - 1]).toBe('pigment-brush.team.workers.dev')
   expect(await ui.find({ type: 'Text', text: /^Developer setup$/ })).toBeFalsy()
   await ui.unmount()
 })

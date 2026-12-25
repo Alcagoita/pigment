@@ -1,16 +1,17 @@
 // Run: node plugin/core/test.mjs (Node 22.18 or later) — the core on its own, with no Claude Code around it.
-// Importing it here is half the test: a file that needs a tool's own module, or another core file at run time, won't load.
+// Importing it here is half the test: a file that needs a tool's own module won't load.
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import { deliver, fileFor, fromLines, keyPath, linesByFile, parseLines, teamPost, toLine, withLines } from './lib.ts'
+import { deliver, fileFor, fromLines, keyPath, linesByFile, oldKeyPath, parseLines, teamPost, toLine, withLines } from './lib.ts'
 import { monthSpan } from './report.ts'
 
 const here = new URL('./', import.meta.url)
 for (const f of readdirSync(here).filter(f => f.endsWith('.ts'))) {
   const text = readFileSync(new URL(f, here), 'utf8')
   for (const [line, from] of text.matchAll(/^(?:import|export)\b[^\n]*\bfrom ['"]([^'"]+)['"]/gm)) {
-    assert.match(line, /^(import|export) type /, `${f} takes only types from ${from}`)
-    assert.match(from, f === 'types.ts' ? /^\.\.\/types$/ : /^\.\//, `${f} takes nothing from ${from}`)
+    // Types from anywhere in the core; code only from another core file, by its full name so plain Node finds it.
+    if (/^(import|export) type /.test(line)) assert.match(from, f === 'types.ts' ? /^\.\.\/types$/ : /^\.\//, `${f} takes nothing from ${from}`)
+    else assert.match(from, /^\.\/[a-z]+\.ts$/, `${f} loads nothing from ${from}`)
   }
   assert.ok(!text.includes('$.'), `${f} calls no engine`)
 }
@@ -54,6 +55,11 @@ assert.deepEqual(sent, lines)
 await assert.rejects(deliver(lines, 'local', { ...none, append: async () => { throw new Error('disk full') } }), /disk full/)
 
 assert.equal(teamPost('k3y', { usd: 1 }).headers.authorization, 'Bearer k3y')
-assert.equal(keyPath('/home/ana', 'https://pigment-brush.x.workers.dev'), '/home/ana/.pigment/keys/pigment-brush.txt')
+// A key belongs to one server's whole address: a look-alike name in a project's file finds nothing.
+assert.equal(keyPath('/home/ana', 'https://pigment-brush.x.workers.dev'), '/home/ana/.pigment/keys/pigment-brush.x.workers.dev.txt')
+assert.notEqual(keyPath('/home/ana', 'https://pigment-brush.other.example'), keyPath('/home/ana', 'https://pigment-brush.x.workers.dev'))
+assert.equal(keyPath('/home/ana', 'http://pigment-brush.x.workers.dev'), null, 'never in the clear')
+assert.equal(keyPath('/home/ana', 'https://a.example/../../x'), '/home/ana/.pigment/keys/a.example.txt')
+assert.equal(oldKeyPath('/home/ana', 'https://pigment-brush.x.workers.dev'), '/home/ana/.pigment/keys/pigment-brush.txt')
 assert.equal(keyPath(undefined, 'https://pigment-brush.x.workers.dev'), null)
 console.log('core tests passed')
