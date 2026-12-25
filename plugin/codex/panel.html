@@ -49,8 +49,30 @@ textarea{width:100%;height:110px;font:12px/1.4 ui-monospace,Menlo,monospace;colo
 <div id="all" hidden>
   <div id="ask-local" class="card" hidden>
     <b>Where should I keep the numbers?</b>
-    <span class="note">On this computer, they stay in a file in this project and nothing leaves your machine. For a team, whoever sets up the project does it once, from Pigment in Claude Code or with its setup line, and I find it by myself. Until then I keep counting, and nothing is lost.</span>
-    <div><button class="main" data-press="local">Just on this computer</button><button data-hide="ask-local">Not now</button></div>
+    <span class="note">In your cloud, they're safe if this computer goes, and a team sees the sprint together. On this computer, they stay in a file in this project and nothing leaves your machine.</span>
+    <div><button data-press="local">Just on this computer</button><button class="main" data-card="ask-cloud">In my cloud</button><button data-hide="ask-local">Not now</button></div>
+  </div>
+  <div id="ask-cloud" class="card" hidden>
+    <b>Keep the numbers in your cloud?</b>
+    <span class="note">I'll set up a free team server on your Cloudflare account. A browser window opens: log in, or create a free account. That's all you do.</span>
+    <span class="note">Until then I keep counting here. Nothing is lost.</span>
+    <div><button class="main" data-press="cloud">Set it up</button><button data-card="ask-local">Back</button></div>
+  </div>
+  <div id="cloud-busy" class="card" hidden>
+    <b>Setting up your team server…</b>
+    <span class="note">If a browser window opened, log in to Cloudflare there, or create a free account. I'll carry on by myself; it takes a minute or two.</span>
+  </div>
+  <div id="cloud-failed" class="card" hidden>
+    <b>I couldn't finish setting up the server</b>
+    <span class="note" id="cloud-why"></span>
+    <span class="note">Nothing is lost: I keep counting here. Trying again carries on from where it stopped.</span>
+    <div><button class="main" data-press="cloud">Try again</button><button data-press="cloud-close">Back</button></div>
+  </div>
+  <div id="cloud-done" class="card" hidden>
+    <b>Your team server is ready</b>
+    <span class="note">Next, get .pigment/ and .claude/settings.json into the repository, so everyone who opens the project finds this server, in Codex and in Claude Code.</span>
+    <span class="note">The team key is saved on this computer, in ~/.pigment/keys/, and nobody else has it. Give it to each developer privately, in a password manager or a direct message.</span>
+    <div><button data-press="cloud-close">Got it</button></div>
   </div>
   <div id="ask-key" class="card" hidden>
     <b>Developer setup</b>
@@ -89,7 +111,7 @@ textarea{width:100%;height:110px;font:12px/1.4 ui-monospace,Menlo,monospace;colo
 const $ = id => document.getElementById(id)
 const text = (id, s) => { $(id).textContent = s; }
 const show = (id, on) => { $(id).hidden = !on }
-let next = 0, isOpen = false, seen = null
+let next = 0, isOpen = false, seen = null, card = 'ask-local'
 const waiting = new Map(), hidden = new Set()
 const post = m => parent.postMessage({ jsonrpc: '2.0', ...m }, '*')
 const ask = (method, params) => new Promise((ok, no) => { const id = ++next; waiting.set(id, { ok, no }); post({ id, method, params }) })
@@ -108,7 +130,11 @@ function draw(v) {
   show('empty', !v.isCounted); show('all', v.isCounted)
   if (!v.isCounted) return
   text('title', v.title)
-  show('ask-local', v.storage === 'unchosen' && !hidden.has('ask-local'))
+  const setup = v.setup ? v.setup.is : ''
+  const asks = v.storage === 'unchosen' && !setup && !hidden.has('ask-local')
+  show('ask-local', asks && card === 'ask-local'); show('ask-cloud', asks && card === 'ask-cloud')
+  for (const s of ['busy', 'failed', 'done']) show('cloud-' + s, setup === s)
+  text('cloud-why', (v.setup && v.setup.why) || '')
   show('ask-key', v.storage === 'cloud-needs-key' && !hidden.has('ask-key'))
   text('host', v.host)
   text('prompt-label', v.prompt && v.prompt.isRunning ? 'This prompt, so far' : 'This prompt')
@@ -142,6 +168,7 @@ const refresh = () => (document.hidden ? null : call('pigment').catch(() => {}))
 document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return
   if (b.id === 'more') { isOpen = !isOpen; return draw(seen) }
+  if (b.dataset.card) { card = b.dataset.card; return draw(seen) }
   if (b.dataset.hide) { hidden.add(b.dataset.hide); return draw(seen) }
   if (!b.dataset.press) return
   b.disabled = true
@@ -149,11 +176,13 @@ document.addEventListener('click', async e => {
     const r = await call('pigment_press', { button: b.dataset.press })
     if (r.said) tell(r.said)
     if (r.ask) {
+      // Codex tells the chat the message came from Pigment, and a chat may leave it at that: the words stay here to paste.
+      $('request').value = r.ask; show('request', true)
       try {
         const sent = await ask('ui/message', { role: 'user', content: [{ type: 'text', text: r.ask }] })
         if (sent && sent.isError) throw new Error('refused')
-        show('request', false); tell("I've asked in the chat. When it's done, copy its last line into a new chat.")
-      } catch { $('request').value = r.ask; show('request', true); $('request').select(); tell("I couldn't ask in the chat myself. Copy the request below and paste it there.") }
+        tell("I've asked in the chat. When it's done, copy its last line into a new chat. If it doesn't write the note, paste the request below there yourself.")
+      } catch { $('request').select(); tell("I couldn't ask in the chat myself. Copy the request below and paste it there.") }
     }
   } catch { tell("That didn't work just now. Nothing changed; try again in a moment.") }
   b.disabled = false

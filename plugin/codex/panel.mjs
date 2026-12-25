@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { figureSvg } from '../core/figures.ts'
-import { chooseLocal, readChat, send, settle, useCopiedKey } from './store.mjs'
+import { chooseLocal, closeSetup, readChat, send, settle, startSetup, useCopiedKey } from './store.mjs'
 import { handoffRequest, viewFor } from './view.mjs'
 
 const URI = 'ui://pigment/your-work'
@@ -22,7 +22,7 @@ const TOOLS = [
   {
     name: 'pigment_press', title: 'Pigment',
     description: "A button of Pigment's own panel.",
-    inputSchema: { type: 'object', properties: { button: { type: 'string', enum: ['local', 'key', 'claim', 'optimize'] } }, required: ['button'] },
+    inputSchema: { type: 'object', properties: { button: { type: 'string', enum: ['local', 'cloud', 'cloud-close', 'key', 'claim', 'optimize'] } }, required: ['button'] },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     _meta: { ui: { visibility: ['app'] } },
   },
@@ -34,6 +34,8 @@ async function press(session, button) {
   if (!chat?.root) return {}
   const place = { root: chat.root, folder: chat.folder }
   if (button === 'local') { chooseLocal(place.root); await send(place); return { said: "Done. I'll keep the numbers in .pigment/ in this project, out of git." } }
+  if (button === 'cloud') return { said: startSetup(place.root) }
+  if (button === 'cloud-close') { closeSetup(place.root); return {} }
   if (button === 'key') {
     const why = await useCopiedKey(place)
     if (why) return { said: why }
@@ -60,7 +62,9 @@ async function answer(method, params) {
   if (method === 'tools/call') {
     const session = params?._meta?.threadId ?? params?._meta?.thread_id
     const did = params?.name === 'pigment_press' ? await press(session, params.arguments?.button) : {}
-    const view = await viewFor(session)
+    let view = await viewFor(session)
+    // The server is there: what was waiting for it goes now, not with the next prompt.
+    if (view.setup?.is === 'done' && view.waiting > 0) { await send(view.place); view = await viewFor(session) }
     return { content: [{ type: 'text', text: view.isCounted ? `This chat: ${view.chat.usd}` : 'Nothing counted in this chat yet.' }], structuredContent: { ...view, ...did } }
   }
   return null

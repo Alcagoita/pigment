@@ -115,8 +115,8 @@ function project(name, branch) {
   if (branch) git(dir, 'switch', '-q', '-c', branch)
   return dir
 }
-const exec = (args, input) => new Promise((ok, no) => {
-  const p = spawn('sh', [join(here, 'run.sh'), ...args], { env, cwd: tmp })
+const exec = (args, input, more) => new Promise((ok, no) => {
+  const p = spawn('sh', [join(here, 'run.sh'), ...args], { env: { ...env, ...more }, cwd: tmp })
   let out = '', err = ''
   p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { err += d })
   p.on('close', code => (code ? no(new Error(err || `exit ${code}`)) : ok(out)))
@@ -132,12 +132,12 @@ async function prompt(session, cwd, turn, usage = [use(100_000, 0, 0)]) {
   for (const token_usage of usage) await hook('PostModelRequest', session, cwd, { turn_id: turn, kind: 'sampling', status: 'completed', token_usage })
   await hook('Stop', session, cwd, { turn_id: turn, last_assistant_message: SECRET })
 }
-async function panel(session, name = 'pigment', args = {}) {
+async function panel(session, name = 'pigment', args = {}, more = {}) {
   const lines = [
     { id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, { method: 'notifications/initialized' },
     { id: 2, method: 'tools/call', params: { name, arguments: args, _meta: { threadId: session } } }, { id: 3, method: 'nope' },
   ]
-  const out = (await exec(['panel'], lines.map(l => JSON.stringify({ jsonrpc: '2.0', ...l })).join('\n') + '\n')).trim().split('\n').map(l => JSON.parse(l))
+  const out = (await exec(['panel'], lines.map(l => JSON.stringify({ jsonrpc: '2.0', ...l })).join('\n') + '\n', more)).trim().split('\n').map(l => JSON.parse(l))
   assert.equal(out.length, 3)
   assert.equal(out.find(m => m.id === 3).error.code, -32601)
   return out.find(m => m.id === 2).result.structuredContent
@@ -181,6 +181,14 @@ async function onThisComputer() {
   v = await panel('c1')
   assert.deepEqual([v.prompt.isRunning, v.waiting, v.task.usd, v.earlier.length], [false, 1, '$8.28', 3], 'a stopped prompt is counted, and sent with the next')
 
+  // Codex opens a chat of its own to name this one. No request comes from it: nobody is at work there.
+  const projectFile = () => json(files(join(home, '.pigment', 'codex', 'projects')).find(f => f.includes('/app-')))
+  await hook('UserPromptSubmit', 'title', app, { turn_id: 'x', prompt: SECRET })
+  await hook('Stop', 'title', app, { turn_id: 'x' })
+  assert.deepEqual(Object.keys(projectFile().ledger.sessions), ['c1'])
+  await hook('SessionEnd', 'title', app, { reason: 'other' })
+  assert.ok(!files(join(home, '.pigment', 'codex', 'chats')).some(f => f.includes('title')))
+
   // A second chat in the folder leaves the branch's task alone until the person says it's theirs.
   await prompt('c2', app, 'u1')
   v = await panel('c2')
@@ -215,6 +223,50 @@ async function onThisComputer() {
   assert.ok(!existsSync(join(app, '.pigment', 'handoffs')))
 }
 
+/** "In my cloud", with Pigment's own setup script and a stand-in for Cloudflare's tool. */
+async function inMyCloud() {
+  const own = project('cloudy', 'KAN-7-x')
+  const url = 'https://pigment-cloudy.example.workers.dev'
+  // Any request to that address stays in the process that made it.
+  const stub = join(tmp, 'stub.mjs')
+  writeFileSync(stub, `import { appendFileSync } from 'node:fs'
+const real = fetch
+globalThis.fetch = async (u, o) => { if (!String(u).startsWith('${url}')) return real(u, o)
+  if (o?.method === 'POST') appendFileSync('${join(tmp, 'posted.txt')}', String(u).slice(${url.length}) + ' ' + o.body + '\\n')
+  return Response.json([]) }`)
+  const tool = step => writeFileSync(join(bin, 'npx'), `#!/bin/sh
+shift 2
+case "$*" in
+  whoami) echo "You are logged in" ;;
+  "d1 list --json") echo "[]" ;;
+  "d1 create"*) echo "id 01234567-89ab-cdef-0123-456789abcdef" ;;
+  "d1 execute"*) ${step} ;;
+  deploy) sleep 1; echo "at ${url}" ;;
+esac
+`, { mode: 0o755 })
+  const more = { NODE_OPTIONS: `--import ${stub}` }
+  const see = (name, args) => panel('e1', name, args, more)
+  const until = async is => { for (let i = 0; i < 60; i++) { const v = await see(); if (v.setup?.is === is) return v; await new Promise(ok => setTimeout(ok, 100)) } assert.fail(`never ${is}`) }
+
+  await prompt('e1', own, 'a')
+  tool('echo "Could not reach Cloudflare." >&2; exit 1')
+  await see('pigment_press', { button: 'cloud' })
+  let v = await until('failed')
+  assert.deepEqual([v.setup.why, v.storage, v.waiting], ['Could not reach Cloudflare.', 'unchosen', 1], 'stopped: says why, and keeps the numbers')
+  tool('true')
+  v = await see('pigment_press', { button: 'cloud' })
+  assert.equal(v.setup.is, 'busy')
+  v = await until('done')
+  assert.deepEqual([v.storage, v.waiting], ['cloud', 0], 'connected, and what waited has gone')
+  const posted = readFileSync(join(tmp, 'posted.txt'), 'utf8').trim().split('\n')
+  assert.equal(posted.filter(l => l.startsWith('/v1/prompt ')).length, 1)
+  assert.equal(json(join(own, '.pigment', 'config.json')).serverUrl, url)
+  const key = readFileSync(join(home, '.pigment', 'keys', 'pigment-cloudy.txt'), 'utf8')
+  assert.ok(key.length > 30 && !JSON.stringify(v).includes(key))
+  v = await see('pigment_press', { button: 'cloud-close' })
+  assert.equal(v.setup, null)
+}
+
 async function withATeamServer() {
   let v
   const db = new DatabaseSync(':memory:')
@@ -243,12 +295,11 @@ async function withATeamServer() {
     assert.match((await panel('d1', 'pigment_press', { button: 'key' })).said, /doesn't look like a team key/)
     copy('a-key-the-server-has-never-seen')
     assert.match((await panel('d1', 'pigment_press', { button: 'key' })).said, /didn't accept/)
-    assert.ok(!existsSync(join(home, '.pigment', 'keys')))
     copy(KEY)
     v = await panel('d1', 'pigment_press', { button: 'key' })
     assert.deepEqual([v.said, v.storage, v.waiting], ['Connected.', 'cloud', 0])
     assert.ok(!JSON.stringify(v).includes(KEY))
-    const kept = files(join(home, '.pigment', 'keys'))
+    const kept = files(join(home, '.pigment', 'keys')).filter(f => !f.includes('cloudy'))
     assert.deepEqual(kept.map(f => statSync(f).mode & 0o777), [0o600])
 
     const sent = () => db.prepare('SELECT tool, person, ticket, usd, model, session FROM prompts ORDER BY id').all().map(r => ({ ...r }))
@@ -278,8 +329,8 @@ async function withATeamServer() {
 }
 
 try {
-  // Two projects on one computer: apart from each other, so at the same time.
-  await Promise.all([onThisComputer(), withATeamServer()])
+  // Three projects on one computer: apart from each other, so at the same time.
+  await Promise.all([onThisComputer(), withATeamServer(), inMyCloud()])
 
   // Not one word of a prompt or an answer, anywhere.
   for (const f of files(tmp)) assert.ok(!readFileSync(f, 'utf8').includes(SECRET), f)

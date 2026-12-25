@@ -11,7 +11,10 @@ async function main() {
   if (process.argv[2] === 'beat') {
     const s = await store()
     const chat = s.readChat(process.argv[3])
-    if (chat?.root) await s.beat(chat, chat.person ?? 'me', chat)
+    if (!chat?.root) return
+    const place = { root: chat.root, folder: chat.folder }
+    const r = s.settle(chat.session, place, { now, when: 'look' })
+    if (r) await s.beat(r.chat, r.person, place)
     return
   }
   let raw = ''

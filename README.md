@@ -45,6 +45,8 @@ For Codex in the ChatGPT desktop app on a Mac:
 
 Then open **Pigment** beside a chat. There is nothing else to install: Pigment runs on the Node.js the app brings.
 
+The first time in a project it asks where to keep the numbers: **Just on this computer** or **In my cloud**, the same choice as in Claude Code. In a project that already has a team server, copy the team key and press **Use the key I copied**.
+
 It shows **Your work**, and its numbers join the project's own: the same files or team server, the same tasks, whichever tool the work was done in. The manager sees them in **The sprint** in Claude Code. What is different in Codex:
 
 - **Costs** are worked out from each request's tokens and [OpenAI's list prices](https://developers.openai.com/api/docs/pricing), kept in `plugin/codex/prices.json`, at Standard speed: Codex doesn't say when a chat used Fast mode, so that costs more than shown. A model that isn't on the list counts as $0.00, and the panel says so.
@@ -52,7 +54,7 @@ It shows **Your work**, and its numbers join the project's own: the same files o
 - **The bar** is the way to 272k tokens, where OpenAI's price for a request goes up.
 - **The task total** is everyone's on it, from both tools.
 - **Two chats in one folder** share its branch. When Pigment can't tell whose task it is, the panel asks, with a button.
-- **Not there yet:** The sprint and the reports, Jira (logging time, and To build it / In Testing for Codex prompts), and setting up a team server. Those are in Claude Code.
+- **Not there yet:** The sprint and the reports, updating a team server from the panel, and Jira (logging time, and To build it / In Testing for Codex prompts). Those are in Claude Code.
 - You appear under the name in your git settings.
 
 ## Two views

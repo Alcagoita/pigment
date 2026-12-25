@@ -1,7 +1,7 @@
 // "Your work" for one chat, as the panel draws it: words and figures, already worked out.
 import { CONFIG_FILE, climbRatio, fromLines, HANDOFF_NOTE, modelName, modelsText, NO_TICKET, paneTitle, resumePrompt, tokens, usd } from '../core/lib.ts'
 import { LONG_ABOVE, priceOf } from './count.mjs'
-import { connection, getTeam, loadProject, localLines, readChat, totalOf } from './store.mjs'
+import { connection, getTeam, loadProject, localLines, readChat, setupState, totalOf } from './store.mjs'
 
 const prompts = n => `${n} ${n === 1 ? 'prompt' : 'prompts'}`
 const team = new Map()
@@ -56,7 +56,7 @@ export async function viewFor(session, now = Date.now()) {
   const part = (n, v) => `${prompts(n)} · ${usd(Math.max(0, v))}`
 
   return {
-    isCounted: true,
+    isCounted: true, place,
     title: paneTitle('developer', chat.root),
     prompt: last ? {
       usd: usd(last.usd), isRunning: last === running,
@@ -79,14 +79,14 @@ export async function viewFor(session, now = Date.now()) {
     },
     earlier: [...chat.prompts].reverse().slice(0, 50).map((p, i) => ({ n: chat.prompts.length - i, at: p.at, usd: usd(p.usd), ticket: p.ticket === chat.ticket ? '' : p.ticket })),
     unknown: chat.unknown.map(modelName),
-    storage: to.status, host: to.server.replace(/^https?:\/\//, ''), waiting: project.waiting.length, config: CONFIG_FILE,
+    storage: to.status, setup: setupState(place.root), host: to.server.replace(/^https?:\/\//, ''), waiting: project.waiting.length, config: CONFIG_FILE,
   }
 }
 
 /** What "Optimize now" asks the chat to do: the same note the Claude Code side writes, saved where a new chat can read it. */
 export function handoffRequest(root, now) {
   const file = `${root}/.pigment/handoffs/${new Date(now).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.md`
-  return `Write a handoff so this chat can be resumed in a new one with nothing lost. The new chat starts with only this note.
+  return `I pressed Optimize now in Pigment. Write a handoff so this chat can be resumed in a new one with nothing lost. The new chat starts with only this note.
 Save it in ${file}, don't commit it, and do nothing else.
 ${HANDOFF_NOTE}
 When it's saved, answer with only this line, for me to paste in a new chat:

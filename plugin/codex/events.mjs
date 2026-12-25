@@ -27,7 +27,8 @@ export function touchBeat(id) {
   const now = new Date()
   try { utimesSync(beatFile(id), now, now) } catch { writeFileSync(beatFile(id), '') }
 }
-/** A long prompt says it's still going every few minutes. */
+/** The chat's first request, and every few minutes of a long prompt. */
 export function isBeatDue(id, now) {
-  try { return isId(id) && now - statSync(beatFile(id)).mtimeMs > 4 * 60_000 } catch { return false }
+  if (!isId(id)) return false
+  try { return now - statSync(beatFile(id)).mtimeMs > 4 * 60_000 } catch { return true }
 }

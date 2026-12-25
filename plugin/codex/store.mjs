@@ -2,10 +2,11 @@
 // team server for the numbers. The hook and the panel are separate, short processes, so everything shared is a
 // file: a chat's events are only ever added to, and the rest changes under a lock.
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   addPrompt, cleanKey, CONFIG_FILE, deliver, emptyLedger, keyPath, linesByFile, LOCAL_GITIGNORE, NO_TICKET, parseConfig, parseLines,
   personName, prune, slug, statusFor, teamPost, ticketFrom, toLine, withLines,
@@ -117,7 +118,7 @@ export function readChat(session) {
 /**
  * Brings a chat up to date under the project's lock: its task, and every prompt that finished, into this computer's
  * totals and the lines waiting to go to the project's place. `when`: a start settles what came before on the task it
- * had, then looks at the branch; an end looks first, so the turn that started a task counts on it.
+ * had, then looks at the branch; anything else looks first, so the turn that started a task counts on it.
  */
 export function settle(session, place, { now, when, claim, waitMs = 5000 }) {
   if (!isId(session)) return null
@@ -131,7 +132,6 @@ export function settle(session, place, { now, when, claim, waitMs = 5000 }) {
       const branch = branchTicket(place.folder)
       const others = Object.values(p.ledger.sessions).filter(s => s.session !== session && p.folders[s.session] === place.folder)
       const r = claim && branch !== NO_TICKET ? { ticket: branch, held: undefined } : taskFor(chat, branch, p.owners[place.folder], others, now)
-      if (r.ticket !== NO_TICKET && r.ticket === branch && (r.ticket !== chat.ticket || claim)) p.owners[place.folder] = { ticket: r.ticket, session, at: now }
       chat = { ...chat, ...r, branch, lookedAt: now }
     }
     const count = () => {
@@ -146,6 +146,16 @@ export function settle(session, place, { now, when, claim, waitMs = 5000 }) {
       }
     }
     if (when === 'start') { count(); look() } else { look(); count() }
+    chat.person = person
+    // Codex opens short chats of its own, to name one of the person's: no request comes from them, so they are nobody
+    // at work and hold no branch.
+    if (!chat.model) {
+      if (when === 'over') for (const f of [chatFile(session), eventsFile(session)]) rmSync(f, { force: true })
+      else write(chatFile(session), JSON.stringify(chat))
+      return { chat, person }
+    }
+    const owner = p.owners[place.folder]
+    if (chat.ticket !== NO_TICKET && chat.ticket === chat.branch && (claim || owner?.ticket !== chat.ticket)) p.owners[place.folder] = { ticket: chat.ticket, session, at: now }
     p.ledger.sessions[session] = {
       session, person, ticket: chat.ticket, usd: chat.usd, lastAt: Math.max(chat.lastAt, p.ledger.sessions[session]?.lastAt ?? 0),
       ...(chat.model ? { model: chat.model } : {}), ...(when === 'over' ? { endedAt: now } : {}),
@@ -155,7 +165,6 @@ export function settle(session, place, { now, when, claim, waitMs = 5000 }) {
     p.folders = Object.fromEntries(Object.entries(p.folders).filter(([id]) => p.ledger.sessions[id]))
     // The lines first: a stop between the two writes repeats a prompt rather than losing one.
     write(projectFile(place.root), JSON.stringify(p))
-    chat.person = person
     write(chatFile(session), JSON.stringify(chat))
     return { chat, person }
   } finally { release() }
@@ -194,9 +203,10 @@ function appendLocal(root, lines) {
 
 /** Tells the team server this chat is at work, or has closed, for the manager's "working now". */
 export async function beat(chat, person, place, ended = false) {
+  if (!chat.model) return
+  touchBeat(chat.session)
   const to = connection(place)
   if (to.status !== 'cloud') return
-  touchBeat(chat.session)
   await post(to, '/v1/heartbeat', { session: chat.session, person, ticket: chat.ticket, usd: totalOf(chat), ...(chat.model ? { model: chat.model } : {}), ...(ended ? { ended: true } : {}) })
 }
 /** The chat's whole cost, the running prompt included. */
@@ -217,6 +227,48 @@ export function chooseLocal(root) {
   if (existsSync(file)) return
   write(file, JSON.stringify({ version: 1, storage: 'local' }, null, 2) + '\n')
   write(join(root, '.pigment', '.gitignore'), LOCAL_GITIGNORE)
+}
+
+const setupFile = root => join(DIR, `setup-${keyFor(root)}.json`)
+const setupLog = root => join(DIR, `setup-${keyFor(root)}.log`)
+const isAlive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
+
+/**
+ * "Set it up": the team server on the person's own Cloudflare account, with the script Pigment ships; they only log in.
+ * It runs on its own, so closing the panel doesn't stop it. Says why it couldn't start, or nothing.
+ */
+export function startSetup(root) {
+  if (setupState(root)?.is === 'busy') return ''
+  // An app opened from the Dock has a short PATH, without the places Node.js installs to.
+  const env = { ...process.env, PATH: `${process.env.PATH ?? '/usr/bin:/bin'}:/opt/homebrew/bin:/usr/local/bin` }
+  try { execFileSync('sh', ['-c', 'command -v npx && command -v node'], { env, stdio: 'ignore' }) } catch { return 'Node.js is needed first, from nodejs.org. Install it, then press Set it up again.' }
+  mkdirSync(DIR, { recursive: true })
+  const log = openSync(setupLog(root), 'w', 0o600)
+  const p = spawn('bash', [fileURLToPath(new URL('../server/setup.sh', import.meta.url)), '--project', root], { env, cwd: root, detached: true, stdio: ['ignore', log, log] })
+  closeSync(log)
+  p.on('error', () => { /* no process: it shows as stopped */ })
+  p.unref()
+  write(setupFile(root), JSON.stringify({ pid: p.pid ?? 0, at: Date.now() }))
+  return ''
+}
+
+/** How the setup is going: busy, done, or failed with the reason in a line. Nothing when none was started, or it was put away. */
+export function setupState(root) {
+  const s = readJson(setupFile(root), null)
+  if (!s) return null
+  if (s.pid && isAlive(s.pid)) {
+    if (Date.now() - s.at < 10 * 60_000) return { is: 'busy' }
+    try { process.kill(-s.pid) } catch { /* it just finished */ }
+    return { is: 'failed', why: 'It took longer than ten minutes, so I stopped.' }
+  }
+  const { status } = connection({ root, folder: root })
+  if (status === 'cloud') return { is: 'done' }
+  let last = ''
+  try { last = readFileSync(setupLog(root), 'utf8').trim().split('\n').filter(Boolean).pop() ?? '' } catch { /* it never got to say */ }
+  return { is: 'failed', why: last.trim().slice(0, 200) || 'The setup stopped without saying why.' }
+}
+export function closeSetup(root) {
+  if (setupState(root)?.is !== 'busy') for (const f of [setupFile(root), setupLog(root)]) rmSync(f, { force: true })
 }
 
 const CLIPBOARD = [['pbpaste', []], ['wl-paste', ['-n']], ['xclip', ['-selection', 'clipboard', '-o']]]
