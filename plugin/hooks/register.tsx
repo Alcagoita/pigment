@@ -3,16 +3,17 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
-  activeFor, addPrompt, ago, duration, emptyLedger, fileFor, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, liveFrom, lookText, NO_TICKET, quietFrom, openQuiet, teamNow, silentNote, parseConfig, parseLines,
-  isLogStatus, jiraStarted, fillPercent, fillText, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, withPigment, TEAM_FILES, shareRequest, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd, promptTitle, modelLines,
-} from './lib'
+  activeFor, addPrompt, ago, duration, emptyLedger, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, keyPath, CONFIG_FILE, LOCAL_GITIGNORE, linesByFile, withLines, teamPost, deliver, liveFrom, lookText, NO_TICKET, quietFrom, openQuiet, teamNow, silentNote, parseConfig, parseLines,
+  isLogStatus, jiraStarted, fillPercent, fillText, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd, modelLines,
+} from '../core/lib'
+import { issuesFrom, jiraServerFrom, mcpJson, promptTitle, shareRequest, TEAM_FILES, withPigment } from './claude'
 import {
   brandPage, comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthName, monthReport, monthSpan, peopleReport, pickSprint, reportAsk,
   sprintReport, sprintSpan, sprintsFrom,
-} from './report'
-import type { DayRow, EvolutionData, Period, ReportAsk, ReportData, Span, SprintInfo, SprintPeriod } from './report'
+} from '../core/report'
+import type { DayRow, EvolutionData, Period, ReportAsk, ReportData, Span, SprintInfo, SprintPeriod } from '../core/report'
 import { figureCells, figureSvg } from './figures'
-import type { BranchOwner, JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from './lib'
+import type { BranchOwner, JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from '../core/lib'
 
 const PANE = 'pigment'
 const REFRESH_MS = 15_000
@@ -300,11 +301,9 @@ async function startFresh($: EngineInterface, c: Ctx, surface: RenderSurface) {
   }
 }
 
-const CONFIG = '.pigment/config.json'
-
 /** Reads `.pigment/config.json` (shared with the project) and settles where the numbers go. */
 async function loadConfig($: EngineInterface, c: Ctx) {
-  const path = `${c.root}/${CONFIG}`
+  const path = `${c.root}/${CONFIG_FILE}`
   const text = (await $.fs.exists(path)) ? await $.fs.read(path) : null
   c.config = parseConfig(text)
   const settingsServer = (c.o.serverUrl ?? '').trim().replace(/\/+$/, '')
@@ -323,9 +322,7 @@ async function loadConfig($: EngineInterface, c: Ctx) {
 }
 
 async function keyFile($: EngineInterface, c: Ctx): Promise<string | null> {
-  const home = await $.env.get('HOME')
-  const name = keyNameFrom(c.server)
-  return home && name ? `${home}/.pigment/keys/${name}.txt` : null
+  return keyPath(await $.env.get('HOME'), c.server)
 }
 
 /** A pasted key: checked with the server, then kept on this computer only (a file only you can read). */
@@ -357,12 +354,7 @@ async function loadQueue($: EngineInterface, c: Ctx): Promise<Line[]> {
 async function send($: EngineInterface, c: Ctx, path: string, body: unknown): Promise<boolean> {
   if (!c.hasServer) return false
   try {
-    const r = await $.http.fetch(`${c.server}${path}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${c.teamKey}` },
-      body: JSON.stringify(body),
-    })
-    return r.ok
+    return (await $.http.fetch(`${c.server}${path}`, teamPost(c.teamKey, body))).ok
   } catch {
     return false
   }
@@ -370,13 +362,9 @@ async function send($: EngineInterface, c: Ctx, path: string, body: unknown): Pr
 
 /** Adds lines to this person's local file for the month (read, add, write: there is no append). */
 async function appendLocal($: EngineInterface, c: Ctx, lines: Line[]) {
-  const byFile = new Map<string, Line[]>()
-  for (const l of lines) byFile.set(fileFor(c.person, l.at), [...(byFile.get(fileFor(c.person, l.at)) ?? []), l])
-  for (const [rel, ls] of byFile) {
+  for (const [rel, ls] of linesByFile(c.person, lines)) {
     const path = `${c.root}/${rel}`
-    const before = (await $.fs.exists(path)) ? await $.fs.read(path) : ''
-    const sep = before === '' || before.endsWith('\n') ? '' : '\n'
-    await $.fs.write(path, before + sep + ls.map(l => JSON.stringify(l)).join('\n') + '\n')
+    await $.fs.write(path, withLines((await $.fs.exists(path)) ? await $.fs.read(path) : '', ls))
   }
 }
 
@@ -384,17 +372,10 @@ async function appendLocal($: EngineInterface, c: Ctx, lines: Line[]) {
 async function flush($: EngineInterface, c: Ctx, extra: Line[] = []): Promise<number> {
   const waiting = [...(await loadQueue($, c)), ...extra]
   if (waiting.length === 0) return 0
-  let left: Line[] = waiting
-  if (c.status === 'local') {
-    await appendLocal($, c, waiting)
-    left = []
-  } else if (c.status === 'cloud') {
-    left = []
-    for (let i = 0; i < waiting.length; i++) {
-      const l = waiting[i]!
-      if (!(await send($, c, '/v1/prompt', l))) { left = waiting.slice(i); break }
-    }
-  }
+  const left = await deliver(waiting, c.status, {
+    append: lines => appendLocal($, c, lines),
+    post: line => send($, c, '/v1/prompt', line),
+  })
   await $.store.set(queueKey(c), left)
   return left.length
 }
@@ -511,8 +492,8 @@ async function closeTeamCard($: EngineInterface, c: Ctx, missing: string[]) {
 
 async function chooseLocal($: EngineInterface, c: Ctx) {
   const config: ProjectConfig = { version: 1, storage: 'local' }
-  await $.fs.write(`${c.root}/${CONFIG}`, JSON.stringify(config, null, 2) + '\n')
-  await $.fs.write(`${c.root}/.pigment/.gitignore`, '# Pigment: the numbers stay on this computer\n*.jsonl\n')
+  await $.fs.write(`${c.root}/${CONFIG_FILE}`, JSON.stringify(config, null, 2) + '\n')
+  await $.fs.write(`${c.root}/.pigment/.gitignore`, LOCAL_GITIGNORE)
   await loadConfig($, c)
   const left = await flush($, c)
   await update($, work, (x): Work => ({ ...x, storage: c.status, waiting: left, storageCard: 'hidden' }))
@@ -1093,7 +1074,7 @@ export const register: Register = (on, options) => {
     const l = addPrompt(await loadLedger($, c), row, c.sessionId, c.person, total)
     await $.store.set(ledgerKey(c), prune(l, row.at))
     c.lastBeat = row.at
-    const left = await flush($, c, [toLine(row, c.sessionId, c.person)])
+    const left = await flush($, c, [toLine(row, c.sessionId, c.person, 'claude-code')])
 
     const before = signalsFor(w)
     await update($, work, x => {

@@ -16,8 +16,11 @@ Two views, picked in `/config` (**View**):
 | Path | What it holds |
 |---|---|
 | `plugin/hooks/register.tsx` | The mod: events, the pane for both views, storage, the team server, Jira |
-| `plugin/hooks/lib.ts` | Pure logic: costs, worked time, signals, Jira parsing, summaries (tested directly) |
-| `plugin/hooks/report.ts` | The reports' numbers: which sprint or month, when its money counts, per-person figures (pure, tested directly) |
+| `plugin/core/` | What every tool shares: pure, with no `$` and no tool's own import, so plain Node runs it |
+| `plugin/core/lib.ts` | Costs, worked time, signals, where the numbers go and how they're sent, Jira parsing, summaries (tested directly) |
+| `plugin/core/types.ts` | The numbers' types (from `plugin/types/index.d.ts`), and `Tool`: where the work was done |
+| `plugin/hooks/claude.ts` | Pure helpers only Claude Code needs: its settings file, its Jira connector, who sent a prompt |
+| `plugin/core/report.ts` | The reports' numbers: which sprint or month, when its money counts, per-person figures (pure, tested directly) |
 | `plugin/report/` | The report pages: `sprint.html` (a sprint or a month), `people.html` and `evolution.html` (the last sprints side by side, for the team or a tab per developer), self-contained, filled with data as JSON. `brand.css` is the look they share (Brush's paper, amber and Geist, font included), put into each page when it's filled. No names in `sprint.html`'s data or the team's evolution |
 | `plugin/hooks/figures.ts` | The pixel figures (manager, developer) as SVG and terminal cells |
 | `plugin/types/index.d.ts` | The state contract (`Work`, `Sprint`, `TaskCost`, …) |
@@ -36,6 +39,7 @@ Two views, picked in `/config` (**View**):
 ## Rules
 
 - **Only numbers are stored**: ticket, session, display name, cost, tokens, time. Never prompts, answers or code.
+- **One core, whichever tool.** What both Claude Code and Codex need goes in `plugin/core/`; its files import only each other's types. Every line and every prompt sent names its `tool`, and each tool writes its own local file.
 - **Never see or print a key.** The team key lives in secure storage or `~/.pigment/keys/`; nothing reads it into a log, a toast or the chat.
 - **Every change goes through a pull request into `main`**; merges happen only on the author's word. Bump `version` in `plugin.json` for each release.
 - **The pane follows the drawing in `assets/views-*.svg`:** one surface split by thin lines, a figure on the right of each label, Worth a look in a soft amber box, bars in the task rows.
@@ -47,5 +51,6 @@ Two views, picked in `/config` (**View**):
 - `claude plugin test plugin`: all tests pass
 - `claude plugin validate plugin`
 - Type-check with the generated `plugin/tsconfig.json` (`tsc -p plugin`)
+- `node plugin/core/test.mjs` when `plugin/core/` changes (Node 22.18 or later)
 - `node plugin/server/test.mjs` when `plugin/server/` changes
 - Pane changes: look at both views in the desktop app, light and dark

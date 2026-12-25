@@ -13,7 +13,9 @@ CREATE TABLE IF NOT EXISTS prompts (
   active_ms INTEGER NOT NULL DEFAULT 0,
   model TEXT NOT NULL DEFAULT '',
   -- 1: sent once its task had reached Testing
-  testing INTEGER NOT NULL DEFAULT 0
+  testing INTEGER NOT NULL DEFAULT 0,
+  -- Where the work was done: claude-code or codex
+  tool TEXT NOT NULL DEFAULT 'claude-code'
 );
 CREATE INDEX IF NOT EXISTS prompts_ticket ON prompts (ticket);
 

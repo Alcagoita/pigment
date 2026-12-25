@@ -1,10 +1,11 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { modelLines, fromLines, promptTitle, activeFor, addPrompt, climbRatio, jiraServerFrom, mcpJson, issuesFrom, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, withPigment, REMINDER_COMMAND, shareRequest, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../hooks/lib'
+import { modelLines, fromLines, activeFor, addPrompt, climbRatio, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../core/lib'
+import { issuesFrom, jiraServerFrom, mcpJson, promptTitle, REMINDER_COMMAND, shareRequest, withPigment } from '../hooks/claude'
 import { figureCells, figureSvg } from '../hooks/figures'
 import { resumePrompt } from '../hooks/register'
-import { comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthReport, monthSpan, peopleReport, pickSprint, reportAsk, sprintReport, sprintSpan, sprintsFrom } from '../hooks/report'
-import type { DayRow, SprintInfo } from '../hooks/report'
+import { comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthReport, monthSpan, peopleReport, pickSprint, reportAsk, sprintReport, sprintSpan, sprintsFrom } from '../core/report'
+import type { DayRow, SprintInfo } from '../core/report'
 import type { Ledger, PromptCost } from '../types'
 
 const pane = (title: string) => ({
@@ -214,6 +215,7 @@ test('first run asks where to keep the numbers; "Just on this computer" writes t
   expect(month).toMatch(/\/work\/app\/\.pigment\/me-\d{4}-\d{2}\.jsonl$/)
   const line = JSON.parse((files.get(month!) ?? '').trim())
   expect(line.ticket).toBe('KAN-55')
+  expect(line.tool).toBe('claude-code')
   expect(Math.round(line.usd * 100)).toBe(30)
   expect('label' in line).toBe(false)
   expect(await ui.find({ type: 'Text', text: /Where should I keep the numbers/ })).toBeFalsy()
@@ -295,6 +297,7 @@ test('with the team key, prompts go to the team server, waiting ones first', { o
   const body = JSON.parse(prompts[0]!.slice(prompts[0]!.indexOf(' ') + 1))
   expect(body.person).toBe('Ana')
   expect(body.ticket).toBe('KAN-90')
+  expect(body.tool).toBe('claude-code')
   const ui = await $.ui.mount({ ...pane('Pigment · Your work'), surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /Developer setup|Where should I keep/ })).toBeFalsy()
   await ui.unmount()
