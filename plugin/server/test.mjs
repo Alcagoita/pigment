@@ -6,7 +6,7 @@ import { handle } from './src/index.js'
 
 const db = new DatabaseSync(':memory:')
 db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'))
-const D1 = {
+const d1 = db => ({
   prepare(sql) {
     const q = sql.replace(/\?(\d+)/g, '?')
     const order = [...sql.matchAll(/\?(\d+)/g)].map(m => Number(m[1]) - 1)
@@ -18,11 +18,12 @@ const D1 = {
           async all() { return { results: db.prepare(q).all(...params).map(r => ({ ...r })) } },
         }
       },
+      async run() { db.prepare(q).run() },
       async all() { return { results: db.prepare(q).all().map(r => ({ ...r })) } },
     }
   },
-}
-const env = { DB: D1, TEAM_KEY: 'k3y' }
+})
+const env = { DB: d1(db), TEAM_KEY: 'k3y' }
 const req = (method, path, body, key = 'k3y') =>
   new Request('https://pigment.test' + path, { method, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
 
@@ -88,6 +89,24 @@ const d99 = (await (await handle(req('GET', `/v1/days?from=${T0 + 20}&to=${T0 + 
 assert.deepEqual([d99.prompts, d99.testingUsd, d99.testingPrompts], [2, 2, 1])
 const p99 = (await (await handle(req('GET', '/v1/people'), env, T0 + 22)).json()).find(r => r.ticket === 'KAN-99')
 assert.deepEqual([p99.testingUsd, p99.testingPrompts], [2, 1])
+
+// Where the work was done: codex when a client says so, else Claude Code.
+await handle(req('POST', '/v1/prompt', { ...p('s5', 'Ana', 'KAN-100', 1, 'gpt-6.3-astra'), tool: 'codex' }), env, T0 + 30)
+await handle(req('POST', '/v1/prompt', { ...p('s6', 'Ana', 'KAN-100', 2), tool: 'something else' }), env, T0 + 31)
+await handle(req('POST', '/v1/prompt', p('s6', 'Ana', 'KAN-100', 4)), env, T0 + 32)
+const toolsOf = d => d.prepare("SELECT tool, SUM(usd) AS usd FROM prompts WHERE ticket = 'KAN-100' GROUP BY tool ORDER BY tool").all().map(r => [r.tool, r.usd])
+assert.deepEqual(toolsOf(db), [['claude-code', 6], ['codex', 1]])
+assert.equal((await (await handle(req('GET', '/v1/tasks'), env, T0 + 33)).json()).find(t => t.ticket === 'KAN-100').usd, 7, 'one total for the task, whichever tool')
+
+// A database from before the column: it gets it on the first request, and what it held is Claude Code's.
+const oldDb = new DatabaseSync(':memory:')
+oldDb.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8').replace(/,\n  -- Where the work was done[^\n]*\n  tool [^\n]*\n/, '\n'))
+assert.ok(!oldDb.prepare("SELECT name FROM pragma_table_info('prompts')").all().some(r => r.name === 'tool'))
+oldDb.exec("INSERT INTO prompts (at, session, person, ticket, usd) VALUES (1, 's0', 'Ana', 'KAN-100', 9)")
+const { handle: fresh } = await import('./src/index.js?old')
+const oldEnv = { ...env, DB: d1(oldDb) }
+assert.equal((await fresh(req('POST', '/v1/prompt', { ...p('s7', 'Ana', 'KAN-100', 1), tool: 'codex' }), oldEnv, T0)).status, 204)
+assert.deepEqual(toolsOf(oldDb), [['claude-code', 9], ['codex', 1]])
 
 const cols = db.prepare("SELECT name FROM pragma_table_info('prompts')").all().map(r => r.name)
 assert.ok(!cols.includes('label') && !cols.includes('text'), 'no prompt text is stored')

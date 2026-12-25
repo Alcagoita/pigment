@@ -1,5 +1,7 @@
-// Pure helpers: no $ calls, so they are easy to test.
-import type { Ledger, LiveSession, PersonCost, PersonTask, PromptCost, Signal, TaskCost, Work } from '../types'
+// The core: what Pigment counts and how it says it, whichever tool the work was done in.
+// Pure, and free of any tool: no `$`, no Claude Code or Codex import. Files here import each other's types only,
+// so plain Node runs them as they are (core/test.mjs holds that).
+import type { Ledger, LiveSession, PersonCost, PersonTask, PromptCost, Signal, TaskCost, Tool } from './types'
 
 export const NO_TICKET = 'No ticket'
 
@@ -112,7 +114,7 @@ export function isInside(root: string, folder: string): boolean {
 const avg = (xs: PromptCost[]) => xs.reduce((n, x) => n + x.usd, 0) / xs.length
 
 /** Why a fresh start would help now. */
-export function signalsFor(w: Pick<Work, 'contextPercent' | 'prompts'>): Signal[] {
+export function signalsFor(w: { contextPercent?: number; prompts: PromptCost[] }): Signal[] {
   const out: Signal[] = []
   if ((w.contextPercent ?? 0) >= LONG_PERCENT) out.push('long')
   const p = w.prompts
@@ -204,16 +206,6 @@ export function addPrompt(l: Ledger, row: PromptCost, session: string, person: s
   }
 }
 
-/** A prompt's title in the list: the person's own words, or who sent it when it wasn't them. Never the raw message. */
-export function promptTitle(text: string, origin?: { kind: string; server?: string }, isMeta?: boolean): string {
-  const kind = origin?.kind ?? ''
-  if (kind === 'task-notification' || /^\s*<task-notification\b/.test(text)) return 'News from a background task'
-  if (kind === 'channel') return `A message from ${origin?.server ?? 'a channel'}`
-  if (/^(peer|peer-send-message|projects-relay|coordinator|observer|observer-activity)$/.test(kind) || /^\s*<agent-message\b/.test(text)) return 'A message from another agent'
-  if (isMeta && kind === 'unclassified') return 'A note from Claude Code'
-  return text.replace(/\s+/g, ' ').trim().slice(0, 60) || '(no text)'
-}
-
 /** "Opus 5.5" from claude-opus-5-5 (a date or a [1m] after it is left out); any other id as it is. */
 export function modelName(id: string): string {
   const m = /(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?=$|[-@\[])/i.exec(id)
@@ -272,6 +264,10 @@ export function sprintRows(costs: TaskCost[], sprint: SprintIssue[] | null, now:
 
 // ── Where the numbers live ─────────────────────────────────────────────
 
+/** Where a project keeps its choice, and the .gitignore that keeps local numbers out of git. */
+export const CONFIG_FILE = '.pigment/config.json'
+export const LOCAL_GITIGNORE = '# Pigment: the numbers stay on this computer\n*.jsonl\n'
+
 /** `.pigment/config.json`, committed with the project: shared, never secret. */
 export type ProjectConfig = {
   version: 1
@@ -287,45 +283,6 @@ export function viewFrom(args: string): 'manager' | 'developer' | undefined {
   if (word === 'manager') return 'manager'
   if (word === 'developer' || word === 'dev' || word === 'work') return 'developer'
   return undefined
-}
-
-// ── The whole team ────────────────────────────────────────────────
-
-/**
- * The project's reminder, run when any session starts there: one line for someone who doesn't have Pigment
- * (said no to the install, or never got the offer). Silent once Pigment is installed.
- */
-export const REMINDER_COMMAND =
-  `grep -qs '"pigment@' "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" || ` +
-  `echo '{"systemMessage":"This project counts AI cost per task with Pigment. Install it with /plugin install pigment@pigment, then open the project again."}'`
-
-type HookGroup = { matcher?: string; hooks?: { type?: string; command?: string }[] }
-
-/**
- * The project's shared `.claude/settings.json` with Pigment in it: its marketplace, enabled for the project, and
- * the reminder. Everything else in the file is kept; a reminder already there isn't added twice.
- */
-export function withPigment(text: string | null): string {
-  let c: Record<string, unknown> = {}
-  try { c = text ? (JSON.parse(text) as Record<string, unknown>) : {} } catch { c = {} }
-  const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
-  c.extraKnownMarketplaces = { ...obj(c.extraKnownMarketplaces), pigment: { source: { source: 'github', repo: 'Alcagoita/pigment' } } }
-  c.enabledPlugins = { ...obj(c.enabledPlugins), 'pigment@pigment': true }
-  const hooks = obj(c.hooks)
-  const start = Array.isArray(hooks.SessionStart) ? (hooks.SessionStart as HookGroup[]) : []
-  const hasReminder = start.some(g => (g.hooks ?? []).some(h => (h.command ?? '').includes('pigment@pigment')))
-  c.hooks = { ...hooks, SessionStart: hasReminder ? start : [...start, { hooks: [{ type: 'command', command: REMINDER_COMMAND }] }] }
-  return JSON.stringify(c, null, 2) + '\n'
-}
-
-/** The files a team needs in the repository for Pigment: where the numbers go, and the install offer. */
-export const TEAM_FILES = ['.pigment/config.json', '.pigment/.gitignore', '.claude/settings.json'] as const
-
-/** What to paste to Claude in the project: commit the files the team doesn't have yet, the project's own way. */
-export function shareRequest(missing: readonly string[]): string {
-  const files = missing.map(f => `\`${f}\``).join(', ')
-  return `Please commit ${files} and push it, following this project's rules for branches, tickets and pull requests. ` +
-    `They let everyone who opens this project use Pigment with the same team server. Nothing in them is secret: the team key is never in the repository.`
 }
 
 /** How a person appears to the team: their Pigment name, else the name in their git settings, else "me". */
@@ -374,13 +331,15 @@ export type Line = {
   input: number; output: number; cacheRead: number; cacheWrite: number
   activeMs: number
   model?: string
+  /** Where the work was done; a line without it is from before Pigment counted anywhere but Claude Code. */
+  tool?: Tool
   /** Sent once its task had reached Testing. */
   testing?: true
 }
 
-export function toLine(row: PromptCost, session: string, person: string): Line {
+export function toLine(row: PromptCost, session: string, person: string, tool: Tool): Line {
   return {
-    at: row.at, session, person, ticket: row.ticket, usd: row.usd,
+    at: row.at, session, person, tool, ticket: row.ticket, usd: row.usd,
     input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite,
     activeMs: row.activeMs,
     ...(row.model ? { model: row.model } : {}),
@@ -388,8 +347,53 @@ export function toLine(row: PromptCost, session: string, person: string): Line {
   }
 }
 
-export function fileFor(person: string, at: number): string {
-  return `.pigment/${slug(person)}-${new Date(at).toISOString().slice(0, 7)}.jsonl`
+/**
+ * A person's local file for the month. Each tool writes its own: adding a line rewrites the whole file, so two
+ * tools on one file could lose each other's lines. Whoever reads takes every .jsonl in the folder.
+ */
+export function fileFor(person: string, at: number, tool: Tool = 'claude-code'): string {
+  return `.pigment/${slug(person)}-${new Date(at).toISOString().slice(0, 7)}${tool === 'claude-code' ? '' : `.${tool}`}.jsonl`
+}
+
+/** The lines by the file each belongs in. */
+export function linesByFile(person: string, lines: Line[]): Map<string, Line[]> {
+  const byFile = new Map<string, Line[]>()
+  for (const l of lines) {
+    const file = fileFor(person, l.at, l.tool)
+    byFile.set(file, [...(byFile.get(file) ?? []), l])
+  }
+  return byFile
+}
+
+/** A local file's text with these lines added, one per row, even when its last row was left without a line break. */
+export function withLines(before: string, lines: Line[]): string {
+  const sep = before === '' || before.endsWith('\n') ? '' : '\n'
+  return before + sep + lines.map(l => JSON.stringify(l)).join('\n') + '\n'
+}
+
+/** A request that gives the team server numbers. */
+export function teamPost(teamKey: string, body: unknown): { method: 'POST'; headers: Record<string, string>; body: string } {
+  return { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${teamKey}` }, body: JSON.stringify(body) }
+}
+
+/**
+ * Puts waiting lines in the chosen place, in order, and returns those that still wait: all of them while nothing is
+ * chosen or the key is missing, and from the first the team server didn't take.
+ */
+export async function deliver(
+  waiting: Line[], status: StorageStatus,
+  to: { append: (lines: Line[]) => Promise<void>; post: (line: Line) => Promise<boolean> },
+): Promise<Line[]> {
+  if (waiting.length === 0) return []
+  if (status === 'local') {
+    await to.append(waiting)
+    return []
+  }
+  if (status !== 'cloud') return waiting
+  for (let i = 0; i < waiting.length; i++) {
+    if (!(await to.post(waiting[i]!))) return waiting.slice(i)
+  }
+  return []
 }
 
 /** Reads JSONL text, skipping any line that does not parse (a half-written last line). */
@@ -559,33 +563,6 @@ export function sprintIssue(i: JiraIssue): SprintIssue {
   }
 }
 
-
-// ── Jira through the Atlassian connector ─────────────────────────────
-
-/** The connected MCP server that has Jira's search, whatever /mcp calls it. */
-export function jiraServerFrom(tools: { name: string; serverName: string }[]): string | undefined {
-  return tools.find(t => /(^|__)searchJiraIssuesUsingJql$/.test(t.name))?.serverName
-}
-
-/** A connector result's JSON: its structured content, else its first text block that parses. */
-export function mcpJson(r: { content?: { type: string; text?: string; resource?: { text?: string } }[]; structuredContent?: unknown; isError?: boolean }): unknown {
-  const texts = (r.content ?? []).map(b => b.text ?? b.resource?.text ?? '').filter(Boolean)
-  if (r.isError) throw new Error(texts.join(' ').slice(0, 200) || 'Jira refused')
-  if (r.structuredContent !== undefined) return r.structuredContent
-  // One block that parses, else the blocks together (a long reply can come in pieces).
-  for (const t of [...texts, texts.join('')]) {
-    try { return JSON.parse(t) as unknown } catch { /* the next */ }
-  }
-  throw new Error(`the reply wasn't JSON: ${(texts[0] ?? '(empty)').slice(0, 80)}`)
-}
-
-/** The issues of a search reply, in the shapes the connector has used. */
-export function issuesFrom(json: unknown): { issues: JiraIssue[]; next?: string } {
-  const d = json as { issues?: JiraIssue[] | { nodes?: JiraIssue[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } }; nextPageToken?: string }
-  if (Array.isArray(d?.issues)) return { issues: d.issues, next: d.nextPageToken }
-  const page = d?.issues?.pageInfo
-  return { issues: d?.issues?.nodes ?? [], next: page?.hasNextPage && page.endCursor ? page.endCursor : undefined }
-}
 
 /** The open sprint, read off the issues' Sprint field. */
 export function openSprintFrom(issues: JiraIssue[]): { id: number; name: string; startDate?: string; endDate?: string } | null {
@@ -799,6 +776,12 @@ export function keyNameFrom(serverUrl: string): string {
   } catch {
     return ''
   }
+}
+
+/** Where a server's team key is kept on this computer. */
+export function keyPath(home: string | undefined, serverUrl: string): string | null {
+  const name = keyNameFrom(serverUrl)
+  return home && name ? `${home}/.pigment/keys/${name}.txt` : null
 }
 
 /** A pasted team key: trimmed, no spaces inside, long enough to be one. */

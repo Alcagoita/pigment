@@ -2,7 +2,8 @@
 // person's display name, cost and token counts. Never prompts, answers or code.
 //
 // Every request needs `Authorization: Bearer <TEAM_KEY>` (a Worker secret).
-//   POST /v1/prompt     {session, person, ticket, usd, input, output, cacheRead, cacheWrite, activeMs, model, testing?}
+//   POST /v1/prompt     {session, person, ticket, usd, input, output, cacheRead, cacheWrite, activeMs, model, tool?, testing?}
+//                          tool: claude-code or codex, where the work was done; a client that doesn't say is Claude Code
 //                          testing: true once the task had reached Testing; every total below also gives that part
 //                          (testingUsd, testingPrompts)
 //   POST /v1/heartbeat  {session, person, ticket, usd, model?, ended?}   ended: the session closed
@@ -24,6 +25,7 @@ const COLUMNS = [
   "ALTER TABLE prompts ADD COLUMN model TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE sessions ADD COLUMN model TEXT NOT NULL DEFAULT ''",
   'ALTER TABLE prompts ADD COLUMN testing INTEGER NOT NULL DEFAULT 0',
+  "ALTER TABLE prompts ADD COLUMN tool TEXT NOT NULL DEFAULT 'claude-code'",
 ]
 let isReady = false
 async function ensureColumns(db) {
@@ -61,9 +63,9 @@ export async function handle(request, env, now = Date.now()) {
 
     if (url.pathname === '/v1/prompt') {
       await env.DB.prepare(
-        'INSERT INTO prompts (at, session, person, ticket, usd, input, output, cache_read, cache_write, active_ms, model, testing) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)'
+        'INSERT INTO prompts (at, session, person, ticket, usd, input, output, cache_read, cache_write, active_ms, model, testing, tool) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)'
       ).bind(at, session, person, ticket, usd, num(b.input, MAX.tokens), num(b.output, MAX.tokens),
-        num(b.cacheRead, MAX.tokens), num(b.cacheWrite, MAX.tokens), num(b.activeMs, MAX_ACTIVE_MS), model ?? '', b.testing === true ? 1 : 0).run()
+        num(b.cacheRead, MAX.tokens), num(b.cacheWrite, MAX.tokens), num(b.activeMs, MAX_ACTIVE_MS), model ?? '', b.testing === true ? 1 : 0, b.tool === 'codex' ? 'codex' : 'claude-code').run()
     }
     // The session row: its running cost (heartbeat) or its total after a prompt.
     const isBeat = url.pathname === '/v1/heartbeat'
