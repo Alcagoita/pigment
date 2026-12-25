@@ -206,8 +206,10 @@ export function addPrompt(l: Ledger, row: PromptCost, session: string, person: s
   }
 }
 
-/** "Opus 5.5" from claude-opus-5-5 (a date or a [1m] after it is left out); any other id as it is. */
+/** "Opus 5.5" from claude-opus-5-5 (a date or a [1m] after it is left out), "GPT-6.3 Astra" from gpt-6.3-astra; any other id as it is. */
 export function modelName(id: string): string {
+  const gpt = /^gpt-(\d+(?:\.\d+)?)((?:-[a-z]+)*)(?:-\d{4}-\d{2}-\d{2})?$/.exec(id)
+  if (gpt) return `GPT-${gpt[1]}${gpt[2]!.replace(/-([a-z])/g, (_, c: string) => ' ' + c.toUpperCase())}`
   const m = /(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?=$|[-@\[])/i.exec(id)
   if (!m) return id
   const family = m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1).toLowerCase()
@@ -788,4 +790,18 @@ export function keyPath(home: string | undefined, serverUrl: string): string | n
 export function cleanKey(text: string): string | null {
   const k = text.trim()
   return k.length >= 16 && !/\s/.test(k) ? k : null
+}
+
+/** What a handoff holds, whichever tool writes it. */
+export const HANDOFF_NOTE = `## Working on — the task in progress right now: its ticket, its goal, what "done" means
+## Where it stands — what's finished in that task and what's half-done
+## Carry on with — the very next action in that task
+## Also open in this session — every other open topic, one bullet each: what it is, where it stands, decisions already made, and what it waits on (the person, a review, another task). These are not to be started on their own.
+## Decisions and rules to keep — what the person decided or asked for, so it isn't asked again
+## Where things are — repositories, branches, pull requests, tickets, links and files, with their state
+Leave out: finished topics with nothing left to do, and any key, token or password.`
+
+/** What the person pastes as the first message of a new session: a pointer to the saved summary, not the summary itself. */
+export function resumePrompt(path: string): string {
+  return `Let's pick up where we left off. Everything is in ${path}: read it and carry on with the work in progress. The other open topics can wait until I bring them up.`
 }

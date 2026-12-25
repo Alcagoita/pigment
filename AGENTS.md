@@ -4,7 +4,7 @@ Read by every AI tool working in this repository. `CLAUDE.md` imports this file,
 
 ## What this is
 
-**Pigment** is a Claude Code mod that shows, beside the chat, what AI work costs: each prompt, each task, each session, and for whoever runs the sprint, the sprint by task, who is working now and the time worked on each task. *How much paint went into each stroke.* It was written by Olegário Nascimento (Tech Lead and Engineering Manager), as the optional companion to [Brush Frame](https://github.com/Alcagoita/brush-frame).
+**Pigment** shows, beside the chat, what AI work costs. It is a Claude Code mod and a Codex plugin over one core and one set of numbers: each prompt, each task, each session, and for whoever runs the sprint, the sprint by task, who is working now and the time worked on each task. *How much paint went into each stroke.* It was written by Olegário Nascimento (Tech Lead and Engineering Manager), as the optional companion to [Brush Frame](https://github.com/Alcagoita/brush-frame).
 
 Two views, picked in `/config` (**View**):
 
@@ -22,7 +22,10 @@ Two views, picked in `/config` (**View**):
 | `plugin/hooks/claude.ts` | Pure helpers only Claude Code needs: its settings file, its Jira connector, who sent a prompt |
 | `plugin/core/report.ts` | The reports' numbers: which sprint or month, when its money counts, per-person figures (pure, tested directly) |
 | `plugin/report/` | The report pages: `sprint.html` (a sprint or a month), `people.html` and `evolution.html` (the last sprints side by side, for the team or a tab per developer), self-contained, filled with data as JSON. `brand.css` is the look they share (Brush's paper, amber and Geist, font included), put into each page when it's filled. No names in `sprint.html`'s data or the team's evolution |
-| `plugin/hooks/figures.ts` | The pixel figures (manager, developer) as SVG and terminal cells |
+| `plugin/codex/` | The Codex client, run by plain Node: `hook.mjs` notes each request's tokens (`events.mjs`), `count.mjs` turns them into prompts with a cost (pure), `store.mjs` keeps and sends them, `panel.mjs`, `view.mjs` and `panel.html` are Your work beside a chat, `run.sh` finds Node |
+| `plugin/codex/prices.json` | OpenAI's list prices, with where and when they were read: Codex gives tokens, never a price |
+| `plugin/.codex-plugin/plugin.json` | The Codex manifest; same version as the Claude Code one |
+| `plugin/core/figures.ts` | The pixel figures (manager, developer) as SVG and terminal cells |
 | `plugin/types/index.d.ts` | The state contract (`Work`, `Sprint`, `TaskCost`, …) |
 | `plugin/tests/pigment.test.tsx` | Tests for both views and every flow |
 | `plugin/.claude-plugin/plugin.json` | The manifest, version and `/config` settings |
@@ -40,8 +43,9 @@ Two views, picked in `/config` (**View**):
 
 - **Only numbers are stored**: ticket, session, display name, cost, tokens, time. Never prompts, answers or code.
 - **One core, whichever tool.** What both Claude Code and Codex need goes in `plugin/core/`; its files import only each other's types. Every line and every prompt sent names its `tool`, and each tool writes its own local file.
+- **The Codex hook is given prompts and answers and keeps neither.** Anything it writes goes through `note` in `events.mjs`; it prints nothing, because Codex would hand that to the model.
 - **Never see or print a key.** The team key lives in secure storage or `~/.pigment/keys/`; nothing reads it into a log, a toast or the chat.
-- **Every change goes through a pull request into `main`**; merges happen only on the author's word. Bump `version` in `plugin.json` for each release.
+- **Every change goes through a pull request into `main`**; merges happen only on the author's word. Bump `version` in both `plugin.json` files for each release.
 - **The pane follows the drawing in `assets/views-*.svg`:** one surface split by thin lines, a figure on the right of each label, Worth a look in a soft amber box, bars in the task rows.
 - **Voice:** calm and plain; the mod speaks in the first person. It never claims more than it measured: costs are local estimates at list price, and every picture of example numbers says so.
 - **Write mods the engine's way:** functions that receive `$` are top-level; a press must return fast, so long work goes through `$.clock.after`.
@@ -52,5 +56,6 @@ Two views, picked in `/config` (**View**):
 - `claude plugin validate plugin`
 - Type-check with the generated `plugin/tsconfig.json` (`tsc -p plugin`)
 - `node plugin/core/test.mjs` when `plugin/core/` changes (Node 22.18 or later)
+- `node plugin/codex/test.mjs` when `plugin/codex/` or `plugin/core/` changes; a new OpenAI model needs its price in `prices.json`
 - `node plugin/server/test.mjs` when `plugin/server/` changes
-- Pane changes: look at both views in the desktop app, light and dark
+- Pane changes: look at both views in the desktop app, light and dark; for Codex, the panel in the ChatGPT app

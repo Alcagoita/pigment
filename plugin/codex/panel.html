@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Pigment</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#181817);--ink:light-dark(#1a1a18,#f6f5f2);--mute:light-dark(#6b675e,#a3a39b);--line:light-dark(#e2dfd5,#31312e);--track:light-dark(#ebe8df,#31312e);--say:light-dark(#94591a,#e8a86a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;padding:20px;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+main{max-width:520px;margin:auto}
+[hidden]{display:none!important}
+header{display:flex;align-items:center;gap:14px;padding-bottom:14px}
+header svg{flex:none}
+h1{font-size:17px;font-weight:600;margin:0}
+h2{font-size:14px;font-weight:500;color:var(--mute);margin:0 0 10px}
+p{margin:0}
+section{border-top:1px solid var(--line);padding:16px 0}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.row>:first-child{color:var(--mute)}
+.fig{font-size:22px;font-weight:600;letter-spacing:-.01em}
+.note{color:var(--mute);font-size:13px}
+.small{color:var(--mute);font-size:12px}
+.parts{margin-top:10px;font-size:13px}
+.track{height:8px;border-radius:4px;background:var(--track);margin:8px 0 6px;overflow:hidden}
+.track i{display:block;height:100%;border-radius:4px;background:#e8a86a}
+.warn{color:var(--say);font-weight:600;margin-top:8px}
+button{font:inherit;font-weight:600;color:var(--ink);background:none;border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0 14px;cursor:pointer}
+button.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.wide{width:100%;margin-top:14px}
+button.link{border:0;padding:0;font-weight:500;color:var(--mute);text-decoration:underline;text-underline-offset:3px}
+button:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:2px solid var(--say);outline-offset:2px}
+.center{text-align:center;margin-top:8px}
+.card{border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px;display:grid;gap:10px}
+.card b{font-weight:600}
+.card div{display:flex;gap:8px;flex-wrap:wrap}
+ol{list-style:none;margin:0;padding:0}
+li{display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13px}
+li span:last-child{color:var(--mute)}
+textarea{width:100%;height:110px;font:12px/1.4 ui-monospace,Menlo,monospace;color:inherit;background:none;border:1px solid var(--line);border-radius:8px;padding:8px}
+</style>
+</head>
+<body>
+<main>
+<header><!--FIGURE--><h1 id="title">Your work</h1></header>
+<p id="said" class="card" role="status" hidden></p>
+<div id="empty" class="note" hidden>Nothing counted in this chat yet. I start with the next prompt you send. If I stay quiet, Codex may be waiting for you to approve Pigment's hooks, in Settings, under Hooks.</div>
+<div id="all" hidden>
+  <div id="ask-local" class="card" hidden>
+    <b>Where should I keep the numbers?</b>
+    <span class="note">On this computer, they stay in a file in this project and nothing leaves your machine. For a team, whoever sets up the project does it once, from Pigment in Claude Code or with its setup line, and I find it by myself. Until then I keep counting, and nothing is lost.</span>
+    <div><button class="main" data-press="local">Just on this computer</button><button data-hide="ask-local">Not now</button></div>
+  </div>
+  <div id="ask-key" class="card" hidden>
+    <b>Developer setup</b>
+    <span class="note">This project keeps its numbers on the team server (<span id="host"></span>). Copy the team key whoever set up the project gave you, then press the button. I read it from your clipboard, so it never goes through this chat, and it stays on this computer.</span>
+    <div><button class="main" data-press="key">Use the key I copied</button><button data-hide="ask-key">Not now</button></div>
+  </div>
+  <section>
+    <div class="row"><span id="prompt-label">This prompt</span><span class="fig" id="prompt"></span></div>
+    <p class="note" id="prompt-note"></p>
+  </section>
+  <section>
+    <div class="row"><span id="task-label"></span><span class="fig" id="task"></span></div>
+    <p class="note" id="task-note"></p>
+    <div class="parts" id="parts"></div>
+    <div id="held" hidden><p class="note" id="held-note"></p><button class="wide" data-press="claim" id="claim"></button></div>
+  </section>
+  <section>
+    <div class="row"><span>This chat</span><span class="fig" id="chat"></span></div>
+    <div class="track" id="track" role="img"><i id="fill"></i></div>
+    <p class="note" id="chat-note"></p>
+    <p id="climb" hidden></p>
+    <p class="warn" id="long" hidden></p>
+    <button class="main wide" data-press="optimize">Optimize now</button>
+    <p class="small center">A short summary to carry on in a fresh chat</p>
+    <textarea id="request" readonly aria-label="The request to paste in this chat" hidden></textarea>
+  </section>
+  <section id="earlier" hidden><h2>Earlier prompts</h2><ol id="list"></ol><button class="link" id="more"></button></section>
+  <section class="small">
+    <p id="waiting" hidden></p>
+    <p id="unknown" hidden></p>
+    <p>An estimate at OpenAI's list price, at Standard speed. On a plan, it's what it would cost, not what you pay.</p>
+  </section>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const text = (id, s) => { $(id).textContent = s; }
+const show = (id, on) => { $(id).hidden = !on }
+let next = 0, isOpen = false, seen = null
+const waiting = new Map(), hidden = new Set()
+const post = m => parent.postMessage({ jsonrpc: '2.0', ...m }, '*')
+const ask = (method, params) => new Promise((ok, no) => { const id = ++next; waiting.set(id, { ok, no }); post({ id, method, params }) })
+const tell = s => { text('said', s); show('said', !!s); clearTimeout(tell.t); if (s) tell.t = setTimeout(() => show('said', false), 12000) }
+
+const day = d => d.toDateString()
+function when(at) {
+  const d = new Date(at), time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return day(d) === day(new Date()) ? time : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ', ' + time
+}
+const row = (a, b, tag) => { const el = document.createElement(tag); for (const s of [a, b]) { const x = document.createElement('span'); x.textContent = s; el.append(x) } return el }
+
+function draw(v) {
+  if (!v) return
+  seen = v
+  show('empty', !v.isCounted); show('all', v.isCounted)
+  if (!v.isCounted) return
+  text('title', v.title)
+  show('ask-local', v.storage === 'unchosen' && !hidden.has('ask-local'))
+  show('ask-key', v.storage === 'cloud-needs-key' && !hidden.has('ask-key'))
+  text('host', v.host)
+  text('prompt-label', v.prompt && v.prompt.isRunning ? 'This prompt, so far' : 'This prompt')
+  text('prompt', v.prompt ? v.prompt.usd : '—'); text('prompt-note', v.prompt ? v.prompt.note : '')
+  text('task-label', v.task.label); text('task', v.task.usd); text('task-note', v.task.note)
+  $('parts').replaceChildren(...v.task.parts.map(([a, b]) => { const r = row(a, b, 'div'); r.className = 'row'; return r }))
+  show('held', !!v.held)
+  if (v.held) {
+    text('held-note', v.held.isKeeping
+      ? `The branch here moved to ${v.held.ticket} while another chat was working in this folder, so I'm keeping this one where it was.`
+      : `Another chat is open in this folder, so I can't tell whose ${v.held.ticket} is and I'm keeping this one apart.`)
+    text('claim', `This chat is on ${v.held.ticket}`)
+  }
+  text('chat', v.chat.usd)
+  show('track', v.chat.share !== null)
+  $('fill').style.width = Math.round((v.chat.share || 0) * 100) + '%'
+  $('track').setAttribute('aria-label', v.chat.size)
+  text('chat-note', [v.chat.size, v.chat.prompts].filter(Boolean).join(' · '))
+  show('climb', v.chat.climb); text('climb', `Each prompt now costs about ${v.chat.climb} times what it did at the start.`)
+  show('long', v.chat.isLong); text('long', `This conversation is past ${v.chat.longAbove} tokens. From here, each request costs up to twice as much.`)
+  show('earlier', v.earlier.length > 0)
+  $('list').replaceChildren(...(isOpen ? v.earlier : v.earlier.slice(0, 3)).map(p => row([`Prompt ${p.n}`, when(p.at), p.ticket].filter(Boolean).join(' · '), p.usd, 'li')))
+  show('more', v.earlier.length > 3); text('more', isOpen ? 'Show fewer' : `Show ${v.earlier.length - 3} more`)
+  show('waiting', v.storage === 'cloud' && v.waiting > 0); text('waiting', `${v.waiting} waiting to reach the team server. I'll keep trying.`)
+  show('unknown', v.unknown.length > 0); text('unknown', `I don't have a price for ${v.unknown.join(', ')}, so its part counts as $0.00. An update of Pigment may bring it.`)
+}
+
+const call = (name, args) => ask('tools/call', { name, arguments: args || {} }).then(r => { if (r && r.structuredContent) draw(r.structuredContent); return (r && r.structuredContent) || {} })
+const refresh = () => (document.hidden ? null : call('pigment').catch(() => {}))
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return
+  if (b.id === 'more') { isOpen = !isOpen; return draw(seen) }
+  if (b.dataset.hide) { hidden.add(b.dataset.hide); return draw(seen) }
+  if (!b.dataset.press) return
+  b.disabled = true
+  try {
+    const r = await call('pigment_press', { button: b.dataset.press })
+    if (r.said) tell(r.said)
+    if (r.ask) {
+      try {
+        const sent = await ask('ui/message', { role: 'user', content: [{ type: 'text', text: r.ask }] })
+        if (sent && sent.isError) throw new Error('refused')
+        show('request', false); tell("I've asked in the chat. When it's done, copy its last line into a new chat.")
+      } catch { $('request').value = r.ask; show('request', true); $('request').select(); tell("I couldn't ask in the chat myself. Copy the request below and paste it there.") }
+    }
+  } catch { tell("That didn't work just now. Nothing changed; try again in a moment.") }
+  b.disabled = false
+})
+
+const theme = c => { if (c && c.theme) document.documentElement.style.colorScheme = c.theme }
+addEventListener('message', e => {
+  const m = e.data
+  if (e.source !== parent || !m || m.jsonrpc !== '2.0') return
+  if (m.id !== undefined && !m.method) { const w = waiting.get(m.id); waiting.delete(m.id); if (w) m.error ? w.no(m.error) : w.ok(m.result); return }
+  if (m.method === 'ui/notifications/tool-result') draw(m.params && m.params.structuredContent)
+  else if (m.method === 'ui/notifications/host-context-changed') theme(m.params)
+  else if (m.id !== undefined) post({ id: m.id, result: {} })
+})
+document.addEventListener('visibilitychange', refresh)
+ask('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'pigment', version: '1' }, appCapabilities: { availableDisplayModes: ['fullscreen'] } }).then(r => {
+  theme(r && r.hostContext)
+  post({ method: 'ui/notifications/initialized', params: {} })
+  refresh(); setInterval(refresh, 5000)
+})
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "pigment": {
+      "command": "sh",
+      "args": ["./codex/run.sh", "panel"],
+      "cwd": "."
+    }
+  }
+}

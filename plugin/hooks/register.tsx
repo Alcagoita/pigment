@@ -3,7 +3,7 @@ import type { EngineInterface, Register, RenderSurface } from 'claude-code'
 
 import type { Ledger, LiveSession, PersonTask, PromptCost, Role, Sprint, TaskCost, Work } from '../types'
 import {
-  activeFor, addPrompt, ago, duration, emptyLedger, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, keyPath, CONFIG_FILE, LOCAL_GITIGNORE, linesByFile, withLines, teamPost, deliver, liveFrom, lookText, NO_TICKET, quietFrom, openQuiet, teamNow, silentNote, parseConfig, parseLines,
+  activeFor, addPrompt, ago, duration, emptyLedger, fromLines, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, keyPath, CONFIG_FILE, LOCAL_GITIGNORE, linesByFile, withLines, teamPost, deliver, HANDOFF_NOTE, resumePrompt, liveFrom, lookText, NO_TICKET, quietFrom, openQuiet, teamNow, silentNote, parseConfig, parseLines,
   isLogStatus, jiraStarted, fillPercent, fillText, MIN_LOG_MS, logOfferMs, logTarget, keepsOffer, prune, climbRatio, signalsFor, openSprintFrom, projectFrom, timeSpentText, sprintIssue, sprintRows, sprintSlug, statusFor, summaryMarkdown, personName, modelName, modelsText, paneTitle, viewFrom, peopleFrom, peopleCost, worklogSeconds, ticketFrom, timeFor, timeText, toLine, tokens, usd, modelLines,
 } from '../core/lib'
 import { issuesFrom, jiraServerFrom, mcpJson, promptTitle, shareRequest, TEAM_FILES, withPigment } from './claude'
@@ -12,7 +12,7 @@ import {
   sprintReport, sprintSpan, sprintsFrom,
 } from '../core/report'
 import type { DayRow, EvolutionData, Period, ReportAsk, ReportData, Span, SprintInfo, SprintPeriod } from '../core/report'
-import { figureCells, figureSvg } from './figures'
+import { figureCells, figureSvg } from '../core/figures'
 import type { BranchOwner, JiraIssue, Line, ProjectConfig, SprintIssue, StorageStatus } from '../core/lib'
 
 const PANE = 'pigment'
@@ -38,19 +38,8 @@ type Options = {
 
 const HANDOFF_PROMPT = `Write a handoff so this session can be resumed in a new one with nothing lost. The new session starts with only this note.
 Markdown, up to 700 words, only facts from this conversation, no tools:
-## Working on — the task in progress right now: its ticket, its goal, what "done" means
-## Where it stands — what's finished in that task and what's half-done
-## Carry on with — the very next action in that task
-## Also open in this session — every other open topic, one bullet each: what it is, where it stands, decisions already made, and what it waits on (the person, a review, another task). These are not to be started on their own.
-## Decisions and rules to keep — what the person decided or asked for, so it isn't asked again
-## Where things are — repositories, branches, pull requests, tickets, links and files, with their state
-Leave out: finished topics with nothing left to do, and any key, token or password.
+${HANDOFF_NOTE}
 Answer with the note alone.`
-
-/** What the person pastes as the first message of a new session: a pointer to the saved summary, not the summary itself. */
-export function resumePrompt(path: string): string {
-  return `Let's pick up where we left off. Everything is in ${path}: read it and carry on with the work in progress. The other open topics can wait until I bring them up.`
-}
 
 type Ctx = {
   role: Role; folder: string; person: string; server: string; teamKey: string

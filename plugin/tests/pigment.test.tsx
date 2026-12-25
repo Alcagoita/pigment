@@ -1,9 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { modelLines, fromLines, activeFor, addPrompt, climbRatio, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS } from '../core/lib'
+import { modelLines, fromLines, activeFor, addPrompt, climbRatio, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS, resumePrompt } from '../core/lib'
 import { issuesFrom, jiraServerFrom, mcpJson, promptTitle, REMINDER_COMMAND, shareRequest, withPigment } from '../hooks/claude'
-import { figureCells, figureSvg } from '../hooks/figures'
-import { resumePrompt } from '../hooks/register'
+import { figureCells, figureSvg } from '../core/figures'
 import { comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthReport, monthSpan, peopleReport, pickSprint, reportAsk, sprintReport, sprintSpan, sprintsFrom } from '../core/report'
 import type { DayRow, SprintInfo } from '../core/report'
 import type { Ledger, PromptCost } from '../types'
@@ -607,7 +606,9 @@ test('models by name, and by share of cost', () => {
   expect(modelName('claude-opus-4-20250514')).toBe('Opus 4')
   expect(modelName('claude-opus-5-5[1m]')).toBe('Opus 5.5')
   expect(modelName('us.anthropic.claude-haiku-5-5')).toBe('Haiku 5.5')
-  expect(modelName('gpt-5')).toBe('gpt-5')
+  expect(modelName('gpt-5')).toBe('GPT-5')
+  expect(modelName('gpt-6.3-astra')).toBe('GPT-6.3 Astra')
+  expect(modelName('some-other-model')).toBe('some-other-model')
   expect(modelsText(undefined)).toBe('')
   expect(modelsText({ 'claude-opus-5-5': 3 })).toBe('Opus 5.5')
   expect(modelsText({ 'claude-sonnet-5-5': 2, 'claude-opus-5-5': 8 })).toBe('Opus 5.5 80% · Sonnet 5.5 20%')

@@ -1,0 +1,21 @@
+{
+  "name": "pigment",
+  "version": "0.24.0",
+  "description": "What your prompts, tasks and chats cost, beside the chat, on the same totals as the rest of the team.",
+  "author": { "name": "Olegário Nascimento", "url": "https://github.com/Alcagoita/pigment" },
+  "homepage": "https://github.com/Alcagoita/pigment",
+  "repository": "https://github.com/Alcagoita/pigment",
+  "license": "CC0-1.0",
+  "hooks": "./codex/hooks.json",
+  "mcpServers": "./codex/mcp.json",
+  "interface": {
+    "displayName": "Pigment",
+    "shortDescription": "What your AI work costs",
+    "longDescription": "Counts what each prompt, task and chat costs at list price and shows it beside the chat. Only numbers are kept, never prompts, answers or code. The totals join the project's own, whether the work was done in Codex or in Claude Code.",
+    "developerName": "Olegário Nascimento",
+    "category": "Productivity",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "websiteURL": "https://github.com/Alcagoita/pigment",
+    "brandColor": "#c07f2e"
+  }
+}

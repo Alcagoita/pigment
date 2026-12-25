@@ -5,12 +5,13 @@
 
 <p>
   <img src="https://img.shields.io/badge/Claude%20Code-mod-b87524" alt="A Claude Code mod">
+  <img src="https://img.shields.io/badge/Codex-plugin-6b675e" alt="A Codex plugin">
   <img src="https://img.shields.io/badge/licence-CC0-6b675e" alt="CC0">
   <img src="https://img.shields.io/badge/stores-numbers%20only-e8a86a" alt="Stores numbers only">
   <a href="https://github.com/Alcagoita/brush-frame"><img src="https://img.shields.io/badge/companion%20to-Brush%20Frame-5ba87a" alt="Companion to Brush Frame"></a>
 </p>
 
-What your AI work costs, beside the chat: each prompt, each task, each session — and for whoever runs the sprint, the sprint by task and who is working now. A Claude Code mod.
+What your AI work costs, beside the chat: each prompt, each task, each session — and for whoever runs the sprint, the sprint by task and who is working now. A Claude Code mod, and a Codex plugin for the same numbers.
 
 When a conversation gets long or each prompt starts costing much more than at the start, Pigment suggests a fresh start: **Optimize now** writes a short summary of the work in progress to `.claude/handoffs/` and copies a two-line note pointing to it: open a new session, paste, and it carries on from there. It never replaces compacting; it's a calmer, separate option.
 
@@ -27,6 +28,32 @@ In Claude Code:
 Answer `y` to add the marketplace, then pick a scope. The pane opens on the side; `/pigment` reopens it.
 
 Pigment needs Claude Code 2.1.330 or later. An older one stops the install with `Unrecognized key: "options"`; run `claude update` and install again. The desktop app is usually ahead of the terminal's `claude`, so check with `claude --version`.
+
+### In Codex
+
+For Codex in the ChatGPT desktop app on a Mac:
+
+1. In a terminal, add Pigment:
+   ```bash
+   /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex plugin marketplace add Alcagoita/pigment
+   ```
+   ```bash
+   /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex plugin add pigment@pigment
+   ```
+2. Quit ChatGPT and open it again.
+3. Approve Pigment's hooks in **Settings**, under **Hooks**. Codex runs nothing of Pigment's until you do, and asks again after an update.
+
+Then open **Pigment** beside a chat. There is nothing else to install: Pigment runs on the Node.js the app brings.
+
+It shows **Your work**, and its numbers join the project's own: the same files or team server, the same tasks, whichever tool the work was done in. The manager sees them in **The sprint** in Claude Code. What is different in Codex:
+
+- **Costs** are worked out from each request's tokens and [OpenAI's list prices](https://developers.openai.com/api/docs/pricing), kept in `plugin/codex/prices.json`, at Standard speed: Codex doesn't say when a chat used Fast mode, so that costs more than shown. A model that isn't on the list counts as $0.00, and the panel says so.
+- **Earlier prompts** have a number and a time, not their words: keeping the words would mean storing them.
+- **The bar** is the way to 272k tokens, where OpenAI's price for a request goes up.
+- **The task total** is everyone's on it, from both tools.
+- **Two chats in one folder** share its branch. When Pigment can't tell whose task it is, the panel asks, with a button.
+- **Not there yet:** The sprint and the reports, Jira (logging time, and To build it / In Testing for Codex prompts), and setting up a team server. Those are in Claude Code.
+- You appear under the name in your git settings.
 
 ## Two views
 
@@ -134,6 +161,7 @@ Pigment leads with tasks and the sprint, not with people. It's there to see how 
 - `node plugin/server/test.mjs` — the server, against an in-memory database
 - `claude plugin test plugin` — the mod: both views, the storage choice, developer setup, sending to the server
 - `claude plugin validate plugin`
+- `node plugin/core/test.mjs` and `node plugin/codex/test.mjs` — the shared core, and the Codex client as Codex runs it (Node 22.18 or later)
 - `plugin/server/setup.sh --project <folder> --dry-run` — what the server setup would do
 
 ## Author

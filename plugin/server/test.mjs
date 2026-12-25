@@ -3,26 +3,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { handle } from './src/index.js'
+import { d1 } from './test-d1.mjs'
 
 const db = new DatabaseSync(':memory:')
 db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'))
-const d1 = db => ({
-  prepare(sql) {
-    const q = sql.replace(/\?(\d+)/g, '?')
-    const order = [...sql.matchAll(/\?(\d+)/g)].map(m => Number(m[1]) - 1)
-    return {
-      bind(...args) {
-        const params = order.map(i => args[i] ?? null)
-        return {
-          async run() { db.prepare(q).run(...params) },
-          async all() { return { results: db.prepare(q).all(...params).map(r => ({ ...r })) } },
-        }
-      },
-      async run() { db.prepare(q).run() },
-      async all() { return { results: db.prepare(q).all().map(r => ({ ...r })) } },
-    }
-  },
-})
 const env = { DB: d1(db), TEAM_KEY: 'k3y' }
 const req = (method, path, body, key = 'k3y') =>
   new Request('https://pigment.test' + path, { method, headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
