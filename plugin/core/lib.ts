@@ -43,14 +43,11 @@ export function activeFor(submitAt: number, endAt: number, lastEndAt: number | u
   return turn + (gap >= 0 && gap <= IDLE_MS ? gap : 0)
 }
 
-/** Every list of people goes by name, never by cost, time or tasks: Pigment doesn't rank anyone. */
-const byName = (a: { person: string }, b: { person: string }) => a.person.localeCompare(b.person)
-
 /** Open sessions that have gone quiet: not ended, silent for QUIET_MS, but not for half a day. */
 export function quietFrom(sessions: LiveSession[], now: number): LiveSession[] {
   return sessions
     .filter(s => s.endedAt === undefined && now - s.lastAt >= QUIET_MS && now - s.lastAt < QUIET_MAX_MS && s.ticket !== NO_TICKET)
-    .sort((a, b) => byName(a, b) || a.lastAt - b.lastAt)
+    .sort((a, b) => a.lastAt - b.lastAt)
 }
 
 /** Quiet sessions worth a word: only while their task is still open. A task that's done needs no more work, whatever its session left behind. */
@@ -238,7 +235,7 @@ export function prune(l: Ledger, now: number): Ledger {
 }
 
 export function liveFrom(sessions: LiveSession[], now: number): LiveSession[] {
-  return sessions.filter(s => s.endedAt === undefined && now - s.lastAt < LIVE_MS).sort((a, b) => byName(a, b) || b.lastAt - a.lastAt)
+  return sessions.filter(s => s.endedAt === undefined && now - s.lastAt < LIVE_MS).sort((a, b) => b.lastAt - a.lastAt)
 }
 
 /**
@@ -461,7 +458,7 @@ export function peopleFrom(lines: Line[]): PersonTask[] {
   return [...rows.values()]
 }
 
-/** Each person's totals over the given tasks, in name order: people are never ranked. */
+/** Each person's totals over the given tasks, highest cost first. */
 export function peopleCost(rows: PersonTask[], tickets: string[], doneTickets?: string[]): PersonCost[] {
   const wanted = new Set(tickets)
   const by = new Map<string, PersonCost & { seen: Set<string> }>()
@@ -476,7 +473,7 @@ export function peopleCost(rows: PersonTask[], tickets: string[], doneTickets?: 
     })
   }
   const isDone = new Set(doneTickets)
-  return [...by.values()].map(({ seen, ...p }) => ({ ...p, ...(doneTickets ? { tasks: [...seen].filter(t => t !== NO_TICKET).length, done: [...seen].filter(t => isDone.has(t)).length } : {}) })).sort(byName)
+  return [...by.values()].map(({ seen, ...p }) => ({ ...p, ...(doneTickets ? { tasks: [...seen].filter(t => t !== NO_TICKET).length, done: [...seen].filter(t => isDone.has(t)).length } : {}) })).sort((a, b) => b.usd - a.usd || a.person.localeCompare(b.person))
 }
 
 // ── Time per task ─────────────────────────────────────────────────────
@@ -789,7 +786,7 @@ export function teamNow(live: LiveSession[]): TeamMember[] {
     const tickets = named.some(t => t !== NO_TICKET) ? named.filter(t => t !== NO_TICKET) : named
     const model = latest.find(s => s.model)?.model
     return { person, tickets, lastAt: latest[0]!.lastAt, ...(model ? { model } : {}) }
-  }).sort(byName)
+  }).sort((a, b) => a.person.localeCompare(b.person))
 }
 
 /**
