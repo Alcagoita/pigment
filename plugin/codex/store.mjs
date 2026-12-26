@@ -34,13 +34,29 @@ export function write(file, text, mode) {
 }
 const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
+const isAlive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
+/** Whether a lock was left by a process that is gone: Codex stops the hooks still at work when a chat closes. */
+function isLeft(lock) {
+  const age = Date.now() - statSync(lock).mtimeMs
+  let pid = 0
+  try { pid = Number(readFileSync(join(lock, 'pid'), 'utf8')) } catch { /* not written yet, or never will be */ }
+  return age > 60_000 || (pid ? !isAlive(pid) : age > 1000)
+}
 /** One process at a time. Gives up after `waitMs`; a lock left by a process that died is taken over. */
 function take(name, waitMs) {
   mkdirSync(DIR, { recursive: true })
-  const lock = join(DIR, `${name}.lock`)
+  const lock = join(DIR, `${name}.lock`), clearing = join(DIR, `${name}.clearing.lock`)
+  const make = dir => { try { mkdirSync(dir); return true } catch (err) { if (err.code !== 'EEXIST' && !(isWindows && err.code === 'EPERM')) throw err; return false } } // Windows: one on its way out
+  const drop = dir => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
   for (const until = Date.now() + waitMs; ;) {
-    try { mkdirSync(lock); return () => rmSync(lock, { recursive: true, force: true }) } catch (err) { if (err.code !== 'EEXIST' && !(isWindows && err.code === 'EPERM')) throw err } // Windows: one on its way out
-    try { if (Date.now() - statSync(lock).mtimeMs > 60_000) { rmSync(lock, { recursive: true, force: true }); continue } } catch { continue }
+    if (make(lock)) { writeFileSync(join(lock, 'pid'), String(process.pid)); return () => drop(lock) }
+    try {
+      // One clears it, looking again once it's alone: else a second could remove the lock the first has just made.
+      if (isLeft(lock)) {
+        if (make(clearing)) { try { if (isLeft(lock)) drop(lock) } finally { drop(clearing) } continue }
+        if (Date.now() - statSync(clearing).mtimeMs > 5000) drop(clearing)
+      }
+    } catch (err) { if (err.code === 'ENOENT') continue; if (!isWindows) throw err }
     if (Date.now() >= until) return null
     sleep(20)
   }
@@ -352,7 +368,6 @@ export async function chooseFolder(place, typed = '') {
 const setupFile = root => join(DIR, `setup-${keyFor(root)}.json`)
 const setupLog = root => join(DIR, `setup-${keyFor(root)}.log`)
 const setupExit = root => join(DIR, `setup-${keyFor(root)}.exit`)
-const isAlive = pid => { try { process.kill(pid, 0); return true } catch { return false } }
 
 /**
  * "Set it up" and "Update the server": the script Pigment ships, on the person's own Cloudflare account; they only log

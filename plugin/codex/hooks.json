@@ -6,6 +6,6 @@
     "PostModelRequest": [{ "hooks": [{ "type": "command", "command": "sh \"${PLUGIN_ROOT}/codex/run\" hook", "commandWindows": "cmd /d /c call \"${PLUGIN_ROOT}\\codex\\run.cmd\" hook", "timeout": 10 }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "sh \"${PLUGIN_ROOT}/codex/run\" hook", "commandWindows": "cmd /d /c call \"${PLUGIN_ROOT}\\codex\\run.cmd\" hook", "async": true, "timeout": 30 }] }],
     "Interrupt": [{ "hooks": [{ "type": "command", "command": "sh \"${PLUGIN_ROOT}/codex/run\" hook", "commandWindows": "cmd /d /c call \"${PLUGIN_ROOT}\\codex\\run.cmd\" hook", "timeout": 3 }] }],
-    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "sh \"${PLUGIN_ROOT}/codex/run\" hook", "commandWindows": "cmd /d /c call \"${PLUGIN_ROOT}\\codex\\run.cmd\" hook", "timeout": 20 }] }]
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "sh \"${PLUGIN_ROOT}/codex/run\" hook", "commandWindows": "cmd /d /c call \"${PLUGIN_ROOT}\\codex\\run.cmd\" hook", "timeout": 3 }] }]
   }
 }

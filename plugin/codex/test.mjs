@@ -318,6 +318,20 @@ async function onThisComputer() {
   assert.equal(lines.length, before + 13)
   assert.equal(new Set(lines.filter(l => l.session.startsWith('many-')).map(l => l.session)).size, 12)
 
+  // Codex stops the hooks still at work when a chat closes. What one leaves behind holds nobody up: the closing hook
+  // has three seconds, and the chat's last prompt counts on the task it moved to.
+  const lock = join(home, '.pigment', 'codex', `${basename(files(join(home, '.pigment', 'codex', 'projects')).find(f => f.includes('/app-')), '.json')}.lock`)
+  for (const [session, pid] of [['cut-1', spawnSync(process.execPath, ['-e', '']).pid], ['cut-2', 0]]) {
+    await hook('UserPromptSubmit', session, wt, { turn_id: 'z', prompt: SECRET })
+    await hook('PostModelRequest', session, wt, { turn_id: 'z', kind: 'sampling', token_usage: use(100_000, 0, 0) })
+    git(wt, 'switch', '-q', '-c', `KAN-${session.at(-1)}-${session}`)
+    mkdirSync(lock)
+    if (pid) writeFileSync(join(lock, 'pid'), String(pid))
+    await hook('SessionEnd', session, wt, { reason: 'other' })
+    assert.ok(linesIn(app).some(l => l.session === session && l.usd === 0.8), `${session} is counted`)
+    assert.ok(!existsSync(lock))
+  }
+
   // A folder that isn't in git is a project too, with no ticket.
   const plain = join(tmp, 'plain'); mkdirSync(plain)
   await prompt('c5', plain, 'p1')
@@ -671,7 +685,7 @@ try {
   await parts[only]()
   // Not one word of a prompt or an answer, anywhere.
   for (const f of files(tmp)) assert.ok(!readFileSync(f, 'utf8').includes(SECRET), f)
-  assert.ok(!files(tmp).some(f => /\.(tmp|lock)$/.test(f)))
+  assert.ok(!files(tmp).some(f => /\.tmp$|\.lock\//.test(f)))
 } catch (err) { failed = err }
 // Windows keeps a folder while a program is still in it, so one left running shows here.
 try { rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) } catch (err) {
