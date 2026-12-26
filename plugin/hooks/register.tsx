@@ -6,6 +6,7 @@ import {
   activeFor, addPrompt, ago, duration, emptyLedger, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, keyPath, oldKeyPath, CONFIG_FILE, LOCAL_GITIGNORE, linesByFile, withLines, teamPost, deliver, handoffPrompt, hoursText, resumePrompt, lookText, NO_TICKET, teamNow, silentNote, parseConfig, parseLines,
   fillPercent, fillText, logTarget, keepsOffer, prune, climbRatio, signalsFor, statusFor, personName, modelName, modelsText, paneTitle, viewFrom, ticketFrom, timeFor, toLine, tokens, usd, modelLines,
 } from '../core/lib'
+import { addTo, findFolder, folderAnswer, folderFile, FOLDER_MARK, isSharedFile, newFolder, parseFolder, PICK_FOLDER } from '../core/folder'
 import { shareRequest, TEAM_FILES, withPigment } from '../core/team'
 import { promptTitle } from './claude'
 import { declineLog, JIRA_KEY, jiraServerFrom, logOffer, logWork, testingKey } from '../core/jira'
@@ -13,6 +14,7 @@ import { closeEnded, filesToShare, gatherSprint, runReport } from '../core/sprin
 import { reportAsk } from '../core/report'
 import { figureCells, figureSvg } from '../core/figures'
 import type { BranchOwner, Line, ProjectConfig } from '../core/lib'
+import type { SharedFolder } from '../core/folder'
 import type { Desk, Port } from '../core/port'
 
 const PANE = 'pigment'
@@ -26,7 +28,7 @@ const EMPTY: Work = {
 }
 // Bump a tag when its type's fields change: older stored values are read as the initial value.
 const work = atom({ plugin: 'pigment', key: 'work' } as const, EMPTY, { shape: 'work-5' })
-const sprint = atom({ plugin: 'pigment', key: 'sprint' } as const, null, { shape: 'sprint-3' })
+const sprint = atom({ plugin: 'pigment', key: 'sprint' } as const, null, { shape: 'sprint-4' })
 // Which lists the person expanded past their first three rows.
 const open = atom({ plugin: 'pigment', key: 'open' } as const, {}, { shape: 'open-1' })
 const FIRST = 3
@@ -59,6 +61,10 @@ type Ctx = Desk & {
   isRefreshing?: boolean
   /** With no ticket: the one another session in this folder holds. */
   heldTicket?: string
+  /** The project's shared folder, as this computer knows it. */
+  shared?: SharedFolder
+  /** The window to choose it is open. */
+  isChoosing?: boolean
 }
 
 /** What the core's shared work needs from this engine (core/port.ts). */
@@ -103,10 +109,11 @@ function taskFields(t: TaskCost | undefined): Pick<Work, 'taskUsd' | 'taskModels
   return { taskUsd: t?.usd ?? 0, taskModels: t?.models, taskPrompts: t?.prompts ?? 0, taskTestingUsd: t?.testingUsd ?? 0, taskTestingPrompts: t?.testingPrompts ?? 0 }
 }
 
-/** Every line in this project's .pigment folder (every person's files), plus the ones still waiting to be sent. */
+/** Every line in this project's .pigment folder or its shared one (every person's files), plus the ones still waiting to be sent. */
 async function localLines($: EngineInterface, c: Ctx): Promise<Line[]> {
-  const dir = `${c.root}/.pigment`
-  const files = (await $.fs.exists(dir)) ? (await $.fs.list(dir)).filter(f => f.kind === 'file' && f.name.endsWith('.jsonl')) : []
+  const isShared = c.config?.storage === 'folder'
+  const dir = isShared ? (c.status === 'folder' ? c.shared!.path : '') : `${c.root}/.pigment`
+  const files = dir && (await $.fs.exists(dir)) ? (await $.fs.list(dir)).filter(f => f.kind === 'file' && (isShared ? isSharedFile(f.name) : f.name.endsWith('.jsonl'))) : []
   const lines = (await Promise.all(files.map(f => $.fs.read(`${dir}/${f.name}`)))).flatMap(parseLines)
   return [...lines, ...(await loadQueue($, c))]
 }
@@ -145,12 +152,21 @@ async function loadConfig($: EngineInterface, c: Ctx) {
   const setting = (c.o.teamKey ?? '').trim()
   if (!c.teamKey && setting && keyNameFrom(settingsServer) !== '' && keyNameFrom(settingsServer) === keyNameFrom(c.server)) c.teamKey = setting
   c.hasOldKey = !c.teamKey && keyNameFrom(c.server) !== '' && (setting !== '' || (await keyIn($, oldKeyPath(home, c.server))) !== '')
-  c.status = statusFor(c.config, { serverUrl: settingsServer, teamKey: c.teamKey })
+  await lookForFolder($, c)
   c.hasServer = c.status === 'cloud'
   c.jiraSite = c.config?.jira?.site || (c.o.jiraSite ?? '')
   c.jiraProject = c.config?.jira?.project || (c.o.jiraProject ?? '')
 }
 
+/** Whether the project's shared folder is known here and there right now: its drive may be off, or its app not running. */
+async function lookForFolder($: EngineInterface, c: Ctx) {
+  const id = c.config?.folder
+  c.shared = id ? parseFolder(await keyIn($, folderFile(await $.env.get('HOME'), id))) ?? undefined : undefined
+  const hasFolder = !!c.shared && (await $.fs.exists(`${c.shared.path}/${FOLDER_MARK}`).catch(() => false))
+  c.status = statusFor(c.config, { serverUrl: (c.o.serverUrl ?? '').trim(), teamKey: c.teamKey, hasFolder })
+}
+
+/** What a file only this computer has says; nothing when it isn't there. */
 async function keyIn($: EngineInterface, file: string | null): Promise<string> {
   if (!file || !(await $.fs.exists(file).catch(() => false))) return ''
   return (await $.fs.read(file).catch(() => '')).trim()
@@ -205,12 +221,20 @@ async function appendLocal($: EngineInterface, c: Ctx, lines: Line[]) {
   }
 }
 
+/** Adds lines to this computer's own file in the shared folder. Throws when it couldn't, and they keep waiting. */
+async function appendShared($: EngineInterface, c: Ctx, lines: Line[]) {
+  const { argv, stdin } = addTo(c.shared!, lines)
+  const r = await $.process.run(argv, { stdin })
+  if (r.exitCode !== 0) throw new Error("the shared folder didn't take it")
+}
+
 /** Writes what is waiting to the chosen place; whatever can't go yet keeps waiting. Returns how many still wait. */
 async function flush($: EngineInterface, c: Ctx, extra: Line[] = []): Promise<number> {
   const waiting = [...(await loadQueue($, c)), ...extra]
   if (waiting.length === 0) return 0
+  if (c.config?.storage === 'folder') await lookForFolder($, c)
   const left = await deliver(waiting, c.status, {
-    append: lines => appendLocal($, c, lines),
+    append: lines => (c.status === 'folder' ? appendShared($, c, lines) : appendLocal($, c, lines)),
     post: line => send($, c, '/v1/prompt', line),
   })
   await $.store.set(queueKey(c), left)
@@ -259,6 +283,9 @@ async function setupCloud($: EngineInterface, c: Ctx) {
   void checkTeam($, c, true).catch(quietly)
   if (c.role === 'manager') void refreshSprint($, c).catch(quietly)
 }
+
+/** A card put away stays away until what it is about changes. */
+const cardKey = (c: Ctx) => `cardHidden:${c.root}:${c.status}${c.status === 'folder-needs-path' && c.shared ? ':away' : ''}`
 
 const serverLaterKey = (c: Ctx) => `serverLater:${c.root}`
 
@@ -329,6 +356,51 @@ async function chooseLocal($: EngineInterface, c: Ctx) {
   await writeProjectSettings($, c)
   void checkTeam($, c, true).catch(quietly)
   $.ui.toast('Done. I\'ll keep the numbers in .pigment/ in this project, out of git.')
+}
+
+/**
+ * "Choose the folder": a new project's folder is made inside the one chosen, and the project's shared file names it;
+ * where a teammate already did that, theirs is found. `typed`: a path given instead of the window.
+ */
+async function chooseFolder($: EngineInterface, c: Ctx, typed = '') {
+  if (c.isChoosing) return
+  c.isChoosing = true
+  try {
+    let chosen = typed.trim()
+    if (!chosen) {
+      const r = await $.process.run(PICK_FOLDER, { timeoutMs: 10 * 60_000 }).catch(() => null)
+      if (!r || r.exitCode !== 0) { $.ui.toast("I couldn't open a window to choose it. Paste the folder's path in the panel instead."); return }
+      chosen = r.stdout.trim()
+      if (!chosen) return
+    }
+    const id = c.config?.folder
+    const r = await $.process.run(id ? findFolder(chosen, id) : newFolder(chosen, c.root.split('/').pop() ?? '')).catch(() => null)
+    const found = folderAnswer(r && r.exitCode === 0 ? r.stdout : null, id)
+    if (found.why !== undefined) { $.ui.toast(found.why); return }
+    if (!id) {
+      const config: ProjectConfig = { version: 1, storage: 'folder', folder: found.id }
+      await $.fs.write(`${c.root}/${CONFIG_FILE}`, JSON.stringify(config, null, 2) + '\n')
+    }
+    await loadConfig($, c)
+    const left = await flush($, c)
+    await update($, work, (x): Work => ({ ...x, storage: c.status, sharedPath: c.shared?.path, waiting: left, storageCard: 'hidden' }))
+    if (!id) void checkTeam($, c, true).catch(quietly)
+    if (c.role === 'manager') void refreshSprint($, c).catch(quietly)
+    $.ui.toast(`Done. I'll keep this project's numbers in ${found.path}.`)
+  } finally { c.isChoosing = false }
+}
+
+/** The window stays open for as long as the person looks, longer than a press may hold: the press only starts it. */
+function startFolder($: EngineInterface, c: Ctx, typed = '') {
+  $.clock.after(0, () => void chooseFolder($, c, typed).catch(quietly))
+}
+
+/** `/pigment folder`, with or without a path: the way back to the choice once its card is put away. */
+function folderCommand($: EngineInterface, c: Ctx, typed: string): string {
+  if (c.status === 'local') return 'This project keeps its numbers on this computer, so there is no shared folder to choose.'
+  if (c.config?.storage === 'cloud' || c.status === 'cloud') return 'This project keeps its numbers on its team server, so there is no shared folder to choose.'
+  startFolder($, c, typed)
+  return typed ? 'Looking at that folder. The panel says when it is connected.' : 'Choose the folder in the window that opened.'
 }
 
 function ledgerKey(c: Ctx) { return `ledger:${c.root}` }
@@ -547,7 +619,7 @@ export const register: Register = (on, options) => {
       await loadConfig($, c)
       await migrate($, c)
       waiting = await flush($, c)
-      hidden = (await $.store.get(`cardHidden:${c.root}:${c.status}`)) === true
+      hidden = (await $.store.get(cardKey(c))) === true
     }
     // A reload (the mod changed, or the engine replaced its copy) is the same session: keep its numbers.
     await update($, work, (prev): Work => ({
@@ -561,11 +633,11 @@ export const register: Register = (on, options) => {
       sessionUsd: prev.sessionId === c.sessionId ? prev.sessionUsd : startUsage?.cost?.usd ?? 0,
       contextPercent: prev.sessionId === c.sessionId ? prev.contextPercent : (startUsage ? fillPercent(startUsage.context, c.compactAt) : undefined),
       isMeasured, folder: c.folder, role: c.role, ticket, heldTicket: c.heldTicket, ...taskFields(l.tasks[ticket]),
-      storage: c.status, serverUrl: c.server || undefined, waiting,
-      storageCard: (c.status === 'unchosen' || c.status === 'cloud-needs-key') && (!hidden || c.hasOldKey) ? 'ask' : 'hidden',
+      storage: c.status, sharedPath: c.shared?.path, serverUrl: c.server || undefined, waiting,
+      storageCard: (c.status === 'unchosen' || c.status === 'cloud-needs-key' || c.status === 'folder-needs-path') && (!hidden || c.hasOldKey) ? 'ask' : 'hidden',
     }))
 
-    await $.command.register({ name: 'pigment', description: "Show what your work, your task and the sprint cost; manager or developer switches this session's view; sprint 23 opens any sprint's report; evolution compares the last sprints", argumentHint: 'manager | developer | sprint 23 | sprint 23 people | month | evolution | evolution people' })
+    await $.command.register({ name: 'pigment', description: "Show what your work, your task and the sprint cost; manager or developer switches this session's view; sprint 23 opens any sprint's report; evolution compares the last sprints; folder chooses the shared folder again", argumentHint: 'manager | developer | folder | sprint 23 | sprint 23 people | month | evolution | evolution people' })
     if (isMeasured || c.role === 'manager') void $.ui.open({ id: PANE, title: c.title || paneTitle(c.role, c.root) })
     void checkLogOffer($, c, true).catch(quietly)
     if (c.role === 'manager') startManager($, c, isMeasured)
@@ -575,6 +647,8 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'pigment' }, async ($, e) => {
     const args = (e as { args?: string }).args ?? ''
     if (reportAsk(args)) return { text: await report($, c, args) }
+    const folder = /^\s*folder(?:\s+(.*))?$/i.exec(args)
+    if (folder) return { text: (await read($, work)).isMeasured ? folderCommand($, c, (folder[1] ?? '').trim()) : "I'm not counting in this folder, so there is nothing to keep." }
     // "/pigment manager" or "/pigment developer": this session's view only. Other sessions, and the View
     // setting in /config (the default for new sessions), stay as they are.
     const asked = viewFrom((e as { args?: string }).args ?? '')
@@ -588,7 +662,7 @@ export const register: Register = (on, options) => {
       if (asked === 'manager') startManager($, c, w.isMeasured)
       return { text: asked === 'manager' ? 'The sprint view is open, in this session only.' : 'Your work view is open, in this session only.' }
     }
-    if ((e as { args?: string }).args?.trim() && !asked) return { text: 'I know two views, /pigment manager and /pigment developer, and the reports: /pigment sprint 23, /pigment sprint 23 people, /pigment month, /pigment evolution, /pigment evolution people.' }
+    if ((e as { args?: string }).args?.trim() && !asked) return { text: 'I know two views, /pigment manager and /pigment developer, and the reports: /pigment sprint 23, /pigment sprint 23 people, /pigment month, /pigment evolution, /pigment evolution people. /pigment folder chooses the shared folder.' }
     await $.ui.open({ id: PANE, title: c.title || paneTitle(c.role, c.root) })
     if (c.role === 'manager') {
       if ((await read($, work)).isMeasured) await checkTeam($, c, true)
@@ -675,7 +749,7 @@ export const register: Register = (on, options) => {
         ...(x.queued?.length
           ? { pendingUsd: total, pendingLabel: x.queued[0], pendingAt: endAt, queued: x.queued.slice(1) }
           : { pendingUsd: undefined, pendingLabel: undefined, pendingAt: undefined, queued: undefined }),
-        waiting: left,
+        waiting: left, storage: c.status,
       }
       const isNew = signalsFor(updated).some(s => !before.includes(s))
       return isNew ? { ...updated, snoozed: [] } : updated
@@ -819,13 +893,16 @@ export const register: Register = (on, options) => {
     const host = (w0.serverUrl ?? '').replace(/^https?:\/\//, '')
     const setCard = async (storageCard: Work['storageCard']) => {
       // "Not now" holds until something changes (the key arrives, or the storage choice changes).
-      if (storageCard === 'hidden') await $.store.set(`cardHidden:${c.root}:${w0.storage}`, true)
+      if (storageCard === 'hidden') await $.store.set(cardKey(c), true)
       await update($, work, x => ({ ...x, storageCard }))
     }
     const { Input } = $.ui.resolve(e) as unknown as { Input?: (p: { key: string; label?: string; placeholder?: string; submitLabel?: string; onSubmit: (v: string) => void }) => JSX.Element }
     const keyBox = Input
       ? <Input key="team-key" label="Team key" placeholder="Paste the team key here" submitLabel="Connect" onSubmit={v => saveKey($, c, v)} />
       : <Text dimColor>Add it in /config, under Pigment (Team key).</Text>
+    const pathBox = Input
+      ? <Input key="folder-path" label="Or paste its path" placeholder="/Users/ana/OneDrive/Team" submitLabel="Use it" onSubmit={v => startFolder($, c, v)} />
+      : <Text dimColor>Or write /pigment folder and its path.</Text>
     let storageCard = null
     const cloudCard = (lines: (JSX.Element | null)[]) => (
       <Box flexDirection="column" borderStyle="round" paddingX={1} gap={1}>{lines}</Box>
@@ -849,6 +926,15 @@ export const register: Register = (on, options) => {
           <Button key="storage-setup" variant="primary" label="Set it up" onPress={() => setupCloud($, c)} />
           <Button key="storage-back" label="Back" onPress={() => setCard('ask')} />
         </Box>,
+      ]) : w0.storageCard === 'folder-help' ? cloudCard([
+        <Text bold>Keep the numbers in a shared folder?</Text>,
+        <Text dimColor>Choose a folder your team already shares: OneDrive, Google Drive, Dropbox or a network drive. I'll make one for this project inside it. No server, no account, no key.</Text>,
+        <Text dimColor>Whoever can open the folder can read the numbers, with each person's name.</Text>,
+        <Box gap={1} flexWrap="wrap">
+          <Button key="folder-choose" variant="primary" label="Choose the folder" onPress={() => startFolder($, c)} />
+          <Button key="storage-back" label="Back" onPress={() => setCard('ask')} />
+        </Box>,
+        pathBox,
       ]) : w0.storageCard === 'cloud-help' ? cloudCard([
         <Text bold>Keep the numbers in your cloud?</Text>,
         <Text dimColor>I'll set up a free team server on your Cloudflare account. A browser window opens: log in, or create a free account. That's all you do.</Text>,
@@ -860,14 +946,28 @@ export const register: Register = (on, options) => {
       ]) : (
         <Box flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
           <Text bold>Where should I keep the numbers?</Text>
-          <Text dimColor>In your cloud, they're safe if this computer goes, and a team sees the sprint together. On this computer, they stay in a file in this project and nothing leaves your machine.</Text>
-          <Box gap={1}>
+          <Text dimColor>On this computer, they stay in a file in this project and nothing leaves your machine. In a shared folder or in your cloud, they're safe if this computer goes, and a team sees the sprint together.</Text>
+          <Box gap={1} flexWrap="wrap">
             <Button key="storage-local" label="Just on this computer" onPress={() => chooseLocal($, c)} />
+            <Button key="storage-folder" label="In a shared folder" onPress={() => setCard('folder-help')} />
             <Button key="storage-cloud" variant="primary" label="In my cloud" onPress={() => setCard('cloud-help')} />
             <Button key="storage-later" label="Not now" onPress={() => setCard('hidden')} />
           </Box>
         </Box>
       )
+    } else if (w0.isMeasured && w0.storageCard !== 'hidden' && w0.storage === 'folder-needs-path') {
+      storageCard = cloudCard([
+        <Text bold>{w0.sharedPath ? "I can't find the shared folder" : "Where is your team's shared folder?"}</Text>,
+        <Text dimColor>{w0.sharedPath
+          ? `It was in ${w0.sharedPath}. If that's OneDrive, Google Drive, Dropbox or a network drive, check that it's running and signed in.`
+          : `This project keeps its numbers in a folder the team shares. Choose it on this computer: it has ${c.config?.folder} inside.`}</Text>,
+        <Text dimColor>I'm counting here meanwhile{w0.waiting > 0 ? ` (${w0.waiting} waiting)` : ''} and will add it all once {w0.sharedPath ? "it's back" : "you've chosen it"}.</Text>,
+        <Box gap={1} flexWrap="wrap">
+          <Button key="folder-choose" variant="primary" label={w0.sharedPath ? 'Choose it again' : 'Choose the folder'} onPress={() => startFolder($, c)} />
+          <Button key="storage-later" label="Not now" onPress={() => setCard('hidden')} />
+        </Box>,
+        pathBox,
+      ])
     } else if (w0.isMeasured && w0.storageCard !== 'hidden' && w0.storage === 'cloud-needs-key' && c.hasOldKey) {
       storageCard = cloudCard([
         <Text bold>Is this your team's server?</Text>,
@@ -995,7 +1095,7 @@ export const register: Register = (on, options) => {
       const teamFilesCard = missing.length > 0 && !w0.teamCardClosed ? (
         <Box flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
           <Text bold>Your team can't use Pigment yet</Text>
-          <Text dimColor>{missing.length === 1 ? `${missing[0]} isn't` : `${missing.join(', ')} aren't`} in the repository as they are here. Until {missing.length === 1 ? 'it is' : 'they are'}, nobody else who opens this project is offered Pigment or finds the team server.</Text>
+          <Text dimColor>{missing.length === 1 ? `${missing[0]} isn't` : `${missing.join(', ')} aren't`} in the repository as they are here. Until {missing.length === 1 ? 'it is' : 'they are'}, nobody else who opens this project is offered Pigment or finds where the numbers are kept.</Text>
           <Text dimColor>Claude can commit {missing.length === 1 ? 'it' : 'them'} the way this project does things. Copy the request and paste it here.</Text>
           <Box gap={1}>
             <Button key="team-copy" variant="primary" label="Copy the request" onPress={async () => {
@@ -1045,7 +1145,6 @@ export const register: Register = (on, options) => {
         ) : null,
       ])
       const quiet = (s.quiet ?? []).map(q => `${isMe(q.person) ? 'Your' : `${q.person}'s`} session on ${q.ticket} has been quiet for ${duration(now - q.lastAt)}.`)
-      const where = s.where === 'team' ? 'the team server' : s.where
       return (
         <Box flexDirection="column" gap={2}>
           {headerFor(s.name ?? 'The sprint')}
@@ -1130,7 +1229,7 @@ export const register: Register = (on, options) => {
             </Box>
           )}
           {footnotes([
-            `${s.tasks.length} ${s.tasks.length === 1 ? 'task' : 'tasks'}, counted on ${where}.${s.note ? ` ${s.note}` : ''}`,
+            `${s.tasks.length} ${s.tasks.length === 1 ? 'task' : 'tasks'}, counted ${s.where}.${s.note ? ` ${s.note}` : ''}`,
             "Time is worked time: each prompt, plus reading and thinking between prompts. Pauses over 15 minutes don't count.",
             ESTIMATE,
           ])}
@@ -1168,6 +1267,7 @@ export const register: Register = (on, options) => {
           ]) : null,
           sessionSection(sessionNote),
         ])}
+        {(w.storage === 'folder' || (w.storage === 'folder-needs-path' && w.storageCard === 'hidden')) && w.waiting > 0 && <Text dimColor size="caption">{w.waiting} waiting to reach the shared folder. I'll keep trying.</Text>}
         {w.storage === 'cloud' && w.waiting > 0 && <Text dimColor size="caption">{w.waiting} waiting to reach the team server. I'll keep trying.</Text>}
         {recent.length > 0 && divider}
         {recent.length > 0 && section([heading('Earlier prompts'), fold('prompts', recent.map(p => item(p.label, usd(p.usd))))])}

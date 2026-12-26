@@ -45,7 +45,7 @@ For Codex in the ChatGPT desktop app on a Mac:
 
 Then open **Pigment** beside a chat. There is nothing else to install: Pigment runs on the Node.js the app brings.
 
-The first time in a project it asks where to keep the numbers: **Just on this computer** or **In my cloud**, the same choice as in Claude Code. In a project that already has a team server, copy the team key and press **Use the key I copied**.
+The first time in a project it asks where to keep the numbers: **Just on this computer**, **In a shared folder** or **In my cloud**, the same choice as in Claude Code. In a project that already has a team server, copy the team key and press **Use the key I copied**.
 
 It has everything the Claude Code version has: both views, the reports, Jira, the team server and its settings. The numbers join the project's own, in the same files or team server and on the same tasks, whichever tool the work was done in, so a manager sees the whole sprint from either one. What is different in Codex:
 
@@ -105,18 +105,33 @@ Sessions that share one folder share its branch, so each keeps its own task: the
 
 The first time Pigment runs in a project, it asks: **"Where should I keep the numbers?"**
 
-- **In your cloud** — safe if a computer goes, and a team sees the sprint together. Needed for a team.
+- **In your cloud** — a small server on your own account. Safe if a computer goes, and a team sees the sprint together, with who is working right now.
+- **In a shared folder** — for a team with nothing to set up: a folder you already share on OneDrive, Google Drive, Dropbox or a network drive. No server, no account, no key.
 - **Just on this computer** — a file per person and month in the project's `.pigment/` folder (`.pigment/ana-2026-11.jsonl`), kept out of git. Nothing leaves your machine. It isn't backed up.
 
 Until you choose, Pigment keeps counting and holds the numbers until they have a place, so nothing is lost. The choice is written to `.pigment/config.json` in the project — never a key, only where the numbers go — so everyone who opens the project finds the same answer.
 
 Only numbers are ever stored: the ticket, the session, a display name, cost and token counts, and whether the task was already in Testing. Never prompts, answers or code.
 
+## A shared folder, step by step
+
+1. One person presses **In a shared folder**, then **Choose the folder**, and picks a folder the team already shares. Pigment makes one for the project inside it, such as `pigment-app-0a1b`, and writes that name to `.pigment/config.json`. The path stays on that computer, because it's different on each.
+2. `.pigment/config.json` goes into the repository. The sprint view has a request to copy for that.
+3. Everyone else opens the project, and Pigment asks once: **"Where is your team's shared folder?"** They pick the same folder on their computer.
+
+Good to know:
+
+- Whoever can open the folder can read the numbers, with each person's name. To keep them from some people, use your cloud.
+- What others did shows once their prompt has finished and the folder has synced, so it's a little behind.
+- When the folder isn't there (the drive is off, its app isn't running), Pigment keeps counting and adds it all when it's back.
+- Each computer writes only its own files, so a sync never has two versions to settle. Leave the folder's name and its `pigment.json` as they are: that's how Pigment knows it. The folder can move: choose it again with `/pigment folder` in Claude Code, or in **Settings** in Codex.
+- Everyone needs Pigment 0.25.0 or later: an older one doesn't know this choice and asks where to keep the numbers again.
+
 ## Solo setup
 
 Install, open your project, and answer the question. That's all. Choose the cloud later whenever you like; whatever was counted locally is sent once the server is set.
 
-## Manager setup (a team, once)
+## Manager setup (a team in your cloud, once)
 
 Whoever sets up the project does this once.
 

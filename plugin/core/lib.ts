@@ -273,7 +273,9 @@ export const LOCAL_GITIGNORE = '# Pigment: the numbers stay on this computer\n*.
 /** `.pigment/config.json`, committed with the project: shared, never secret. */
 export type ProjectConfig = {
   version: 1
-  storage: 'local' | 'cloud'
+  storage: 'local' | 'folder' | 'cloud'
+  /** With 'folder': the name of the project's folder inside the one the team shares (core/folder.ts). */
+  folder?: string
   provider?: 'cloudflare'
   serverUrl?: string
   jira?: { site: string; project: string }
@@ -300,26 +302,33 @@ export function paneTitle(role: 'developer' | 'manager', root: string, sprintNam
 }
 
 /** What this session can do with the numbers right now. */
-export type StorageStatus = 'unchosen' | 'local' | 'cloud' | 'cloud-needs-key'
+export type StorageStatus = 'unchosen' | 'local' | 'folder' | 'folder-needs-path' | 'cloud' | 'cloud-needs-key'
+
+/** A folder name Pigment gives: it becomes part of a path, and the file it comes from is the project's. */
+export const isFolderId = (name: unknown): name is string => typeof name === 'string' && /^pigment-[a-z0-9-]{1,60}$/.test(name)
 
 export function parseConfig(text: string | null): ProjectConfig | null {
   if (!text) return null
   try {
     const c = JSON.parse(text) as Partial<ProjectConfig>
-    if (c.storage !== 'local' && c.storage !== 'cloud') return null
+    if (c.storage !== 'local' && c.storage !== 'folder' && c.storage !== 'cloud') return null
+    const folder = c.storage === 'folder' ? c.folder : undefined
+    if (c.storage === 'folder' && !isFolderId(folder)) return null
     const serverUrl = typeof c.serverUrl === 'string' ? c.serverUrl.trim().replace(/\/+$/, '') : undefined
     const jira = c.jira && typeof c.jira.site === 'string' && typeof c.jira.project === 'string' ? c.jira : undefined
-    return { version: 1, storage: c.storage, provider: c.provider === 'cloudflare' ? 'cloudflare' : undefined, serverUrl, jira }
+    return { version: 1, storage: c.storage, ...(folder ? { folder } : {}), provider: c.provider === 'cloudflare' ? 'cloudflare' : undefined, serverUrl, jira }
   } catch {
     return null
   }
 }
 
-export function statusFor(config: ProjectConfig | null, settings: { serverUrl: string; teamKey: string }): StorageStatus {
+/** `hasFolder`: the project's shared folder is on this computer, and there right now. */
+export function statusFor(config: ProjectConfig | null, settings: { serverUrl: string; teamKey: string; hasFolder?: boolean }): StorageStatus {
   const serverUrl = config?.serverUrl || settings.serverUrl
   const storage = config?.storage ?? (settings.serverUrl ? 'cloud' : undefined)
   if (!storage) return 'unchosen'
   if (storage === 'local') return 'local'
+  if (storage === 'folder') return settings.hasFolder ? 'folder' : 'folder-needs-path'
   return serverUrl && settings.teamKey ? 'cloud' : 'cloud-needs-key'
 }
 
@@ -380,7 +389,7 @@ export function teamPost(teamKey: string, body: unknown): { method: 'POST'; head
 
 /**
  * Puts waiting lines in the chosen place, in order, and returns those that still wait: all of them while nothing is
- * chosen or the key is missing, and from the first the team server didn't take.
+ * chosen or the key is missing, and from the first the team server or the shared folder didn't take.
  */
 export async function deliver(
   waiting: Line[], status: StorageStatus,
@@ -389,6 +398,15 @@ export async function deliver(
   if (waiting.length === 0) return []
   if (status === 'local') {
     await to.append(waiting)
+    return []
+  }
+  if (status === 'folder') {
+    // One file at a time, so what is written is known when the folder goes away halfway.
+    const file = (l: Line) => fileFor(l.person, l.at, l.tool)
+    for (let from = 0, end = 0; from < waiting.length; from = end) {
+      while (end < waiting.length && file(waiting[end]!) === file(waiting[from]!)) end++
+      try { await to.append(waiting.slice(from, end)) } catch { return waiting.slice(from) }
+    }
     return []
   }
   if (status !== 'cloud') return waiting

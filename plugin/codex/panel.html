@@ -82,6 +82,7 @@ input,select{font:inherit;width:100%;min-height:40px;padding:0 12px;color:inheri
     <label>Project folder<input name="projectFolder" autocomplete="off" spellcheck="false"><span>Count only chats inside this folder, by its full path. Empty counts every project.</span></label>
     <label>Log time at status<input name="logOnStatus" placeholder="Testing" autocomplete="off"><span>When your task reaches this Jira status, I offer to log your worked time. Done always counts too.</span></label>
     <label>Team server<input name="serverUrl" placeholder="https://" autocomplete="off" spellcheck="false"><span>Only for projects without .pigment/config.json, which normally has the address.</span></label>
+    <div id="shared" hidden><p class="note" id="shared-at"></p><div class="buttons"><button type="button" data-press="folder">Choose the shared folder again</button></div></div>
     <p class="note">Jira comes from the connection you're signed in to in Codex, with nothing to set. The rest is only for when there is none.</p>
     <label>Jira site<input name="jiraSite" placeholder="yourteam.atlassian.net" autocomplete="off" spellcheck="false"></label>
     <label>Jira project key<input name="jiraProject" placeholder="KAN" autocomplete="off" spellcheck="false"><span>Usually not needed: I take it from the branch's ticket.</span></label>
@@ -134,7 +135,8 @@ function when(at) {
 }
 
 const card = c => el('div', { class: `card${c.isAmber ? ' amber' : ''}`, 'data-id': c.id }, el('b', {}, c.title), c.lines.map(l => p(l)),
-  c.buttons.length > 0 && el('div', { class: 'buttons' }, c.buttons.map(b => el('button', { type: 'button', class: b.isMain && 'main', 'data-press': b.press, 'data-turn': b.turnTo, 'data-from': c.id, 'data-busy': b.busy }, b.label))))
+  c.buttons.length > 0 && el('div', { class: 'buttons' }, c.buttons.map(b => el('button', { type: 'button', class: b.isMain && 'main', 'data-press': b.press, 'data-turn': b.turnTo, 'data-from': c.id, 'data-busy': b.busy }, b.label))),
+  c.input && el('form', { 'data-form': c.input.press }, el('label', {}, c.input.label, el('div', { class: 'ask' }, el('input', { name: 'value', placeholder: c.input.placeholder, autocomplete: 'off', spellcheck: 'false' }), el('button', { type: 'submit' }, c.input.submit)))))
 /** "In my cloud" and its Back turn one card over to the other. */
 const isUp = c => (turned.has(c.id) ? turned.get(c.id) : !c.isBehind)
 
@@ -199,7 +201,7 @@ function foot(v) {
   return [
     s && p(s.foot),
     s && p("Time is worked time: each prompt, plus reading and thinking between prompts. Pauses over 15 minutes don't count."),
-    v.storage === 'cloud' && v.waiting > 0 && p(`${v.waiting} waiting to reach the team server. I'll keep trying.`),
+    (v.storage === 'cloud' || (v.folder !== undefined && !v.cards.some(c => c.id === 'find-folder'))) && v.waiting > 0 && p(`${v.waiting} waiting to reach the ${v.folder === undefined ? 'team server' : 'shared folder'}. I'll keep trying.`),
     v.unknown.length > 0 && p(`I don't have a price for ${v.unknown.join(', ')}, so its part counts as $0.00. An update of Pigment may bring it.`),
     p("An estimate at list price, at Standard speed. On a plan, it's what it would cost, not what you pay."),
   ].filter(Boolean)
@@ -220,9 +222,13 @@ function draw(v, isForced) {
     : "Nothing counted in this chat yet. I start with the next prompt you send. If I stay quiet, Codex may be waiting for you to approve Pigment's hooks, in Settings, under Hooks."
   $('title').textContent = v.title || 'Pigment'
   for (const a of document.querySelectorAll('[data-art]')) a.hidden = a.dataset.art !== (isManager ? 'manager' : 'developer')
+  const path = document.querySelector('[data-form] input'), typed = path && { text: path.value, isIn: path === at }
   $('cards').replaceChildren(...(v.cards || []).filter(c => isUp(c) && !(isManager && c.isInSprint)).map(card))
   $('view').replaceChildren(...(v.isCounted ? (isManager ? theSprint(v) : yourWork(v)).filter(Boolean) : []))
   $('foot').replaceChildren(...(v.isCounted ? foot(v) : []))
+  const box = typed && document.querySelector('[data-form] input')
+  if (box) { box.value = typed.text; if (typed.isIn) box.focus({ preventScroll: true }) }
+  show('shared', v.folder !== undefined); $('shared-at').textContent = v.folder ? `This project's numbers are in ${v.folder}.` : "This project keeps its numbers in a shared folder, not chosen on this computer yet."
   show('forget', v.settings.hasToken); $('token').textContent = v.settings.hasToken ? 'Use another Jira token I copied' : 'Use the Jira token I copied'
   if (keep) { const b = [...document.querySelectorAll('button')].find(b => b.dataset.press === keep[0] && b.dataset.value === keep[1] && b.dataset.fold === keep[2]); if (b) b.focus({ preventScroll: true }) }
 }
@@ -256,6 +262,12 @@ document.addEventListener('click', async e => {
   try { await call('pigment_press', { button: b.dataset.press, ...(b.dataset.value ? { value: b.dataset.value } : {}) }) } catch { tell("That didn't work just now. Nothing changed; try again in a moment.") }
   b.disabled = false
   draw(seen, true)
+})
+document.addEventListener('submit', async e => {
+  const button = e.target.dataset.form; if (!button) return
+  e.preventDefault()
+  const value = e.target.elements.value.value.trim(); if (!value) return
+  try { await call('pigment_press', { button, value }) } catch { tell("That didn't work just now. Nothing changed; try again in a moment.") }
 })
 $('form').addEventListener('submit', async e => {
   e.preventDefault()

@@ -22,7 +22,7 @@ export function deskFor(place, chat) {
   if (!d) {
     const link = kept.jiraLink
     d = { c: { root, command: '$pigment', jira: link && Date.now() - link.at < DAY ? link.link : null, jiraLookedAt: -Infinity, jiraWhy: '' } }
-    d.p = portFor(d.c)
+    d.p = portFor(d.c, place)
     desks.set(root, d)
   }
   const to = connection(place), s = settings()
@@ -38,7 +38,7 @@ function remember(c) {
   if (c.jira?.kind === 'mcp' && JSON.stringify(values(c.root).jiraLink?.link) !== JSON.stringify(c.jira)) setValue(c.root, 'jiraLink', { at: Date.now(), link: c.jira })
 }
 
-function portFor(c) {
+function portFor(c, place) {
   const file = path => join(c.root, path)
   const answer = async (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(20_000) })
   return {
@@ -65,7 +65,7 @@ function portFor(c) {
       // A connection that stopped answering is looked for again.
       try { return await callJira(c.root, server, tool, args) } catch (err) { c.jira = null; setValue(c.root, 'jiraLink', undefined); throw err }
     },
-    lines: async () => [...localLines(c.root), ...loadProject(c.root).waiting],
+    lines: async () => [...localLines(c.root, connection(place)), ...loadProject(c.root).waiting],
     ledger: async () => loadProject(c.root).ledger,
     serverIsOld: async isAsked => { if (isAsked || !values(c.root).serverLater) setValue(c.root, 'serverCard', 'old') },
   }

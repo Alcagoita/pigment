@@ -2,15 +2,17 @@
 // team server for the numbers. The hook and the panel are separate, short processes, so everything shared is a
 // file: a chat's events are only ever added to, and the rest changes under a lock.
 import { createHash } from 'node:crypto'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import {
   addPrompt, claimsBranch, cleanKey, CONFIG_FILE, deliver, emptyLedger, isInside, keyNameFrom, keyPath, linesByFile, LOCAL_GITIGNORE, NO_TICKET,
   oldKeyPath, parseConfig, parseLines, personName, prune, slug, statusFor, teamPost, ticketFrom, toLine, withLines,
 } from '../core/lib.ts'
+import { addTo, findFolder, folderAnswer, folderFile, FOLDER_MARK, isSharedFile, newFolder, parseFolder, PICK_FOLDER } from '../core/folder.ts'
 import { testingKey } from '../core/jira.ts'
 import { ENV } from './app.mjs'
 import { emptyChat, fold, taskFor } from './count.mjs'
@@ -120,7 +122,10 @@ export function connection(place) {
   const own = (settings().serverUrl ?? '').replace(/\/+$/, '')
   const server = config?.serverUrl || own
   const teamKey = secret(keyPath(HOME, server))
-  return { config, server, teamKey, status: statusFor(config, { serverUrl: own, teamKey }), hasOldKey: !teamKey && secret(oldKeyPath(HOME, server)) !== '' }
+  // The shared folder's own place on this computer; its drive may be off, or its app not running.
+  const shared = config?.folder ? parseFolder(secret(folderFile(HOME, config.folder))) : null
+  const hasFolder = !!shared && existsSync(join(shared.path, FOLDER_MARK))
+  return { config, server, teamKey, shared, status: statusFor(config, { serverUrl: own, teamKey, hasFolder }), hasOldKey: !teamKey && secret(oldKeyPath(HOME, server)) !== '' }
 }
 
 async function post(to, path, body, ms = 4000) {
@@ -132,8 +137,13 @@ export async function getTeam(to, path, ms = 4000) {
   return r.json()
 }
 
-/** Every line in the project's own files, whichever tool and person wrote them. */
-export function localLines(root) {
+/** Every line in the project's own files or its shared folder, whichever tool and person wrote them. */
+export function localLines(root, to) {
+  if (to.config?.storage === 'folder') {
+    if (to.status !== 'folder') return []
+    // Not caught: a folder that can't be read is said, never shown as nobody's work.
+    return readdirSync(to.shared.path).filter(isSharedFile).flatMap(f => parseLines(readFileSync(join(to.shared.path, f), 'utf8')))
+  }
   const dir = join(root, '.pigment')
   try { return readdirSync(dir).filter(f => f.endsWith('.jsonl')).flatMap(f => parseLines(readFileSync(join(dir, f), 'utf8'))) } catch { return [] }
 }
@@ -238,14 +248,14 @@ export function settle(session, place, { now, when, claim, command, waitMs = 500
 /** Puts the waiting lines in the project's place, a few at a time so a stop halfway repeats little. One sender per project. */
 export async function send(place, budgetMs = 10_000) {
   const to = connection(place)
-  if (to.status !== 'local' && to.status !== 'cloud') return
+  if (!['local', 'folder', 'cloud'].includes(to.status)) return
   const done = take(`send-${keyFor(place.root)}`, 0)
   if (!done) return
   try {
     for (const until = Date.now() + budgetMs; Date.now() < until;) {
-      const some = loadProject(place.root).waiting.slice(0, to.status === 'local' ? undefined : 5)
+      const some = loadProject(place.root).waiting.slice(0, to.status === 'cloud' ? 5 : undefined)
       if (some.length === 0) return
-      const left = await deliver(some, to.status, { append: async lines => appendLocal(place.root, lines), post: line => post(to, '/v1/prompt', line) })
+      const left = await deliver(some, to.status, { append: async lines => (to.status === 'folder' ? appendShared(to.shared, lines) : appendLocal(place.root, lines)), post: line => post(to, '/v1/prompt', line) })
       const release = take(keyFor(place.root), 5000)
       if (!release) return
       try {
@@ -257,6 +267,12 @@ export async function send(place, budgetMs = 10_000) {
       if (left.length) return
     }
   } finally { done() }
+}
+
+/** Adds to this computer's own file in the shared folder. Throws when it couldn't, and they keep waiting. */
+function appendShared(folder, lines) {
+  const { argv: [cmd, ...args], stdin } = addTo(folder, lines)
+  execFileSync(cmd, args, { input: stdin, timeout: 10_000, stdio: ['pipe', 'ignore', 'ignore'] })
 }
 
 function appendLocal(root, lines) {
@@ -292,6 +308,26 @@ export function chooseLocal(root) {
   if (existsSync(file)) return
   write(file, JSON.stringify({ version: 1, storage: 'local' }, null, 2) + '\n')
   write(join(root, '.pigment', '.gitignore'), LOCAL_GITIGNORE)
+}
+
+const run = promisify(execFile)
+/**
+ * "Choose the folder": a new project's folder is made inside the one chosen, and the project's shared file names it;
+ * where a teammate already did that, theirs is found. `typed`: a path given instead of the window. What came of it, in a sentence.
+ */
+export async function chooseFolder(place, typed = '') {
+  let chosen = typed.trim()
+  if (!chosen) {
+    const [cmd, ...args] = PICK_FOLDER
+    try { chosen = (await run(cmd, args, { env: ENV, timeout: 10 * 60_000 })).stdout.trim() } catch { return { said: "I couldn't open a window to choose it. Paste the folder's path in the panel instead." } }
+    if (!chosen) return { said: '' }
+  }
+  const id = connection(place).config?.folder
+  const [cmd, ...args] = id ? findFolder(chosen, id) : newFolder(chosen, basename(place.root))
+  const found = folderAnswer(await run(cmd, args, { timeout: 20_000 }).then(r => r.stdout, () => null), id)
+  if (found.why !== undefined) return { said: found.why }
+  if (!id) write(join(place.root, CONFIG_FILE), JSON.stringify({ version: 1, storage: 'folder', folder: found.id }, null, 2) + '\n')
+  return { said: `Done. I'll keep this project's numbers in ${found.path}.`, isDone: true }
 }
 
 const setupFile = root => join(DIR, `setup-${keyFor(root)}.json`)

@@ -57,6 +57,7 @@ export async function viewFor(session, tell = () => {}, now = Date.now()) {
     isCounted: true, place, role, storage: to.status, waiting: project.waiting.length, setup: setupState(place.root), settings: formNow(),
     title: paneTitle(role, chat.root),
     chat: chatNow(chat, running),
+    ...(to.config?.storage === 'folder' ? { folder: to.shared?.path ?? '' } : {}),
     unknown: chat.unknown.map(modelName),
   }
   if (role === 'manager') {
@@ -108,7 +109,12 @@ async function workNow(chat, running, { place, project, to, now }) {
   // The task: this project's files, or the team's total, with what hasn't got there yet; before a choice, this computer's.
   let task
   let where = 'this computer'
-  if (to.status === 'local') task = fromLines([...localLines(place.root), ...project.waiting]).tasks.find(t => t.ticket === chat.ticket)
+  if (to.status === 'local' || to.status === 'folder') {
+    try {
+      task = fromLines([...localLines(place.root, to), ...project.waiting]).tasks.find(t => t.ticket === chat.ticket)
+      if (task && to.status === 'folder') where = 'the team'
+    } catch { /* the shared folder can't be read just now: this computer's own count */ }
+  }
   else if (to.status === 'cloud') {
     const sent = Object.values(project.ledger.tasks).reduce((n, t) => n + t.prompts, 0) - project.waiting.length
     task = await teamTask(to, chat.ticket, sent, now)
@@ -165,7 +171,7 @@ function sprintNow(s, person, now) {
     tasks: s.tasks.map(t => ({ ticket: t.ticket, usd: usd(t.usd), note: modelsText(t.models) })),
     liveTitle: `${n} ${n === 1 ? 'session' : 'sessions'} working now`,
     live: s.live.map(l => ({ ticket: l.ticket, usd: usd(l.usd), note: some([isMe(l.person) ? 'You' : l.person, l.model ? modelName(l.model) : '', ago(now - l.lastAt)]).join(' · ') })),
-    foot: `${s.tasks.length} ${s.tasks.length === 1 ? 'task' : 'tasks'}, counted on ${s.where === 'team' ? 'the team server' : s.where}.${s.note ? ` ${s.note}` : ''}`,
+    foot: `${s.tasks.length} ${s.tasks.length === 1 ? 'task' : 'tasks'}, counted ${s.where}.${s.note ? ` ${s.note}` : ''}`,
   }
 }
 
@@ -173,8 +179,9 @@ function sprintNow(s, person, now) {
 
 const button = (label, press, more) => ({ label, press, ...more })
 const main = { isMain: true }
+const folderPath = { label: 'Or paste its path', placeholder: '/Users/ana/OneDrive/Team', submit: 'Use it', press: 'folder' }
 /** A card put away stays away until what it is about changes. */
-export const hiddenKey = to => `cardHidden:${to.server}:${to.status}${to.hasOldKey ? ':old' : ''}`
+export const hiddenKey = to => `cardHidden:${to.server}:${to.status}${to.hasOldKey ? ':old' : ''}${to.shared ? ':found' : ''}`
 
 async function cardsFor(place, chat, { to, role, waiting, summary }) {
   const { root } = place
@@ -197,10 +204,19 @@ async function cardsFor(place, chat, { to, role, waiting, summary }) {
       ], [button('Got it', 'cloud-close')])
     }
   } else if (kept[hiddenKey(to)]) { /* put away */ } else if (to.status === 'unchosen') {
-    card('ask-local', 'Where should I keep the numbers?', ["In your cloud, they're safe if this computer goes, and a team sees the sprint together. On this computer, they stay in a file in this project and nothing leaves your machine."],
-      [button('Just on this computer', 'local'), button('In my cloud', '', { ...main, turnTo: 'ask-cloud' }), later])
+    card('ask-local', 'Where should I keep the numbers?', ["On this computer, they stay in a file in this project and nothing leaves your machine. In a shared folder or in your cloud, they're safe if this computer goes, and a team sees the sprint together."],
+      [button('Just on this computer', 'local'), button('In a shared folder', '', { turnTo: 'ask-folder' }), button('In my cloud', '', { ...main, turnTo: 'ask-cloud' }), later])
+    card('ask-folder', 'Keep the numbers in a shared folder?', ["Choose a folder your team already shares: OneDrive, Google Drive, Dropbox or a network drive. I'll make one for this project inside it. No server, no account, no key.", "Whoever can open the folder can read the numbers, with each person's name."],
+      [button('Choose the folder', 'folder', main), button('Back', '', { turnTo: 'ask-local' })], { isBehind: true, input: folderPath })
     card('ask-cloud', 'Keep the numbers in your cloud?', ["I'll set up a free team server on your Cloudflare account. A browser window opens: log in, or create a free account. That's all you do.", 'Until then I keep counting here. Nothing is lost.'],
       [button('Set it up', 'cloud', main), button('Back', '', { turnTo: 'ask-local' })], { isBehind: true })
+  } else if (to.status === 'folder-needs-path') {
+    const at = to.shared?.path
+    card('find-folder', at ? "I can't find the shared folder" : "Where is your team's shared folder?", [
+      at ? `It was in ${at}. If that's OneDrive, Google Drive, Dropbox or a network drive, check that it's running and signed in.`
+        : `This project keeps its numbers in a folder the team shares. Choose it on this computer: it has ${to.config.folder} inside.`,
+      `I'm counting here meanwhile${waiting ? ` (${waiting} waiting)` : ''} and will add it all once ${at ? "it's back" : "you've chosen it"}.`,
+    ], [button(at ? 'Choose it again' : 'Choose the folder', 'folder', main), later], { input: folderPath })
   } else if (to.status === 'cloud-needs-key' && to.hasOldKey) {
     card('old-key', "Is this your team's server?", [
       `This project sends its numbers to ${host}. I have a team key on this computer, but it was saved before I noted which server a key is for, and I only send it where you say.`,
@@ -228,7 +244,7 @@ async function cardsFor(place, chat, { to, role, waiting, summary }) {
     if (missing.length && kept.teamClosed !== missing.join('\n')) {
       const one = missing.length === 1
       card('team-files', "Your team can't use Pigment yet", [
-        `${missing.join(', ')} ${one ? "isn't" : "aren't"} in the repository as ${one ? 'it is' : 'they are'} here. Until ${one ? 'it is' : 'they are'}, nobody else who opens this project is offered Pigment or finds the team server.`,
+        `${missing.join(', ')} ${one ? "isn't" : "aren't"} in the repository as ${one ? 'it is' : 'they are'} here. Until ${one ? 'it is' : 'they are'}, nobody else who opens this project is offered Pigment or finds where the numbers are kept.`,
         `Codex can commit ${one ? 'it' : 'them'} the way this project does things. Copy the request and paste it in the chat.`,
       ], [button('Copy the request', 'team-copy', main), button('Not now', 'team-later')])
     }
