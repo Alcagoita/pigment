@@ -1,13 +1,16 @@
 // Run: node plugin/core/test.mjs (Node 22.18 or later) — the core on its own, with no Claude Code around it.
 // Importing it here is half the test: a file that needs a tool's own module won't load.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { addTo, findFolder, folderAnswer, folderFile, isSharedFile, newFolder, parseFolder, sharedFile } from './folder.ts'
-import { deliver, fileFor, fromLines, keyPath, linesByFile, oldKeyPath, parseConfig, parseLines, statusFor, teamPost, toLine, withLines } from './lib.ts'
+import { dirname, join, sep } from 'node:path'
+import { connectFolder, folderFile, isSharedFile, parseFolder, sharedFile, sharedPath } from './folder.ts'
+import { deliver, fileFor, fromLines, isInside, keyPath, linesByFile, oldKeyPath, parseConfig, parseLines, statusFor, teamPost, toLine, withLines } from './lib.ts'
 import { monthSpan } from './report.ts'
+import { appendTo, canAddTo, chosenFrom, fileUrl, inFolder, lastName } from './system.ts'
+
+const isWindows = process.platform === 'win32'
 
 const here = new URL('./', import.meta.url)
 for (const f of readdirSync(here).filter(f => f.endsWith('.ts'))) {
@@ -75,40 +78,52 @@ assert.equal(keyPath(undefined, 'https://pigment-brush.x.workers.dev'), null)
   for (const folder of [undefined, '', '../x', 'pigment-../..', 'pigment-a/b', 7]) assert.equal(conf({ folder }), null, 'a name that could lead elsewhere is no choice')
   assert.deepEqual([true, false].map(hasFolder => statusFor(conf(), { serverUrl: 'https://x.example', teamKey: 'k', hasFolder })), ['folder', 'folder-needs-path'])
 
-  const tmp = mkdtempSync(join(tmpdir(), "pigment folder's "))
+  const tmp = mkdtempSync(join(tmpdir(), "pigment folder's é "))
   try {
     const shared = join(tmp, "Ana's Team"), ana = join(tmp, 'ana'), rui = join(tmp, 'rui')
     for (const d of [shared, ana, rui]) mkdirSync(d)
-    const run = (home, [cmd, ...args], input) => execFileSync(cmd, args, { env: { PATH: process.env.PATH, HOME: home }, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] })
+    // What Claude Code runs, on whichever system this is; it has no other way to add to a file.
+    const run = ([cmd, ...args], input = '') => spawnSync(cmd, args, { input }).status === 0
+    const disk = home => ({
+      home,
+      isFolder: async p => existsSync(p) && statSync(p).isDirectory(),
+      read: async p => (existsSync(p) ? readFileSync(p, 'utf8') : null),
+      write: async (p, text) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text) },
+      canAddTo: async p => run(canAddTo(p, isWindows)),
+    })
     const mine = (home, id) => parseFolder(readFileSync(folderFile(home, id), 'utf8'))
 
-    assert.match(folderAnswer(run(ana, newFolder(join(tmp, 'nowhere'), 'app'))).why, /can't find that folder/)
-    const made = folderAnswer(run(ana, newFolder(shared + '/', 'My App')))
+    assert.match((await connectFolder(disk(ana), join(tmp, 'nowhere'), 'app')).why, /can't find that folder/)
+    const made = await connectFolder(disk(ana), shared + sep, 'My App')
     assert.match(made.id, /^pigment-my-app-[0-9a-f]{4}$/)
     assert.equal(made.path, join(shared, made.id))
     assert.equal(JSON.parse(readFileSync(join(made.path, 'pigment.json'), 'utf8')).project, made.id)
 
     // A teammate finds it by its name, in the folder or as the folder; another folder is told apart, and nothing is made there.
-    assert.match(folderAnswer(run(rui, findFolder(tmp, made.id)), made.id).why, new RegExp(`don't see ${made.id}`))
+    assert.match((await connectFolder(disk(rui), tmp, 'My App', made.id)).why, new RegExp(`don't see ${made.id}`))
     assert.ok(!existsSync(join(rui, '.pigment')) && !readdirSync(tmp).some(f => f.startsWith('pigment-')))
-    for (const at of [shared, made.path]) assert.equal(folderAnswer(run(rui, findFolder(at, made.id))).path, made.path)
+    for (const at of [shared, made.path]) assert.equal((await connectFolder(disk(rui), at, 'My App', made.id)).path, made.path)
+    assert.equal((await connectFolder(disk(rui), made.path, 'My App')).id, made.id, 'the folder itself, for a project that names none')
     const [a, r] = [mine(ana, made.id), mine(rui, made.id)]
     assert.notEqual(a.computer, r.computer)
-    run(ana, findFolder(shared, made.id))
+    await connectFolder(disk(ana), shared, 'My App', made.id)
     assert.deepEqual(mine(ana, made.id), a, 'chosen again, this computer keeps its files')
-    writeFileSync(join(rui, 'home.txt'), '')
-    assert.equal(folderAnswer(run(tmp, findFolder("~/Ana's Team", made.id))).path, made.path, 'a path from the home folder')
+    assert.equal((await connectFolder(disk(tmp), `~${sep}Ana's Team`, 'My App', made.id)).path, made.path, 'a path from the home folder')
+    assert.match((await connectFolder({ ...disk(ana), canAddTo: async () => false }, shared, 'My App', made.id)).why, /can't write in that folder/)
+    assert.equal(run(canAddTo(join(tmp, 'nowhere'), isWindows)), false)
+    assert.deepEqual(readdirSync(made.path), ['pigment.json'], 'looking leaves nothing behind')
 
     // Each computer adds to its own file, even after a last row left without a line break; a copy a sync made isn't read.
     const l = { at: AT, session: 's', person: 'Ana', ticket: 'KAN-1', usd: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, activeMs: 0 }
-    const add = (home, folder, ls) => { const { argv, stdin } = addTo(folder, ls); run(home, argv, stdin) }
-    add(ana, a, [l, l]); add(rui, r, [l]); add(ana, a, [{ ...l, tool: 'codex' }])
+    const add = (folder, ls) => run(appendTo(sharedPath(folder, ls), join(folder.path, 'pigment.json'), isWindows), withLines('', ls))
+    assert.ok(add(a, [l, l]) && add(r, [l]) && add(a, [{ ...l, tool: 'codex' }]))
     writeFileSync(join(made.path, sharedFile('Ana', AT, undefined, a.computer)), JSON.stringify(l))
-    add(ana, a, [l])
+    assert.ok(add(a, [{ ...l, ticket: 'é' }]))
     writeFileSync(join(made.path, `ana-2026-12.${a.computer}-MacBook.jsonl`), JSON.stringify(l))
     writeFileSync(join(made.path, `ana-2026-12.${a.computer} (conflicted copy).jsonl`), JSON.stringify(l))
     const read = readdirSync(made.path).filter(isSharedFile)
-    assert.deepEqual([read.length, read.flatMap(f => parseLines(readFileSync(join(made.path, f), 'utf8'))).length], [3, 4])
+    const lines = read.flatMap(f => parseLines(readFileSync(join(made.path, f), 'utf8')))
+    assert.deepEqual([read.length, lines.length, lines.filter(x => x.ticket === 'é').length], [3, 4, 1])
 
     // The folder goes away halfway: what was written isn't sent again, the rest waits, and no stray folder appears.
     const next = { ...l, at: AT + 40 * 86_400_000 }
@@ -116,8 +131,19 @@ assert.equal(keyPath(undefined, 'https://pigment-brush.x.workers.dev'), null)
     const left = await deliver([l, l, next], 'folder', { ...none, append: async ls => { if (took) throw new Error('gone'); took += ls.length } })
     assert.deepEqual([took, left], [2, [next]])
     rmSync(made.path, { recursive: true })
-    assert.throws(() => add(ana, a, [l]))
+    assert.equal(add(a, [l]), false)
     assert.ok(!existsSync(made.path))
   } finally { rmSync(tmp, { recursive: true, force: true }) }
+}
+// ── A Mac, Windows and Linux ──────────────────────────────────────
+{
+  const names = ['/w/app', '/w/app/', 'C:\\Work\\App', 'C:/Work/App/', '\\\\server\\team\\App', 'C:\\', '/']
+  assert.deepEqual(names.map(lastName), ['app', 'app', 'App', 'App', 'App', '', ''])
+  assert.deepEqual(['C:\\Team', 'C:\\', 'C:/Team/', '/team', '/'].map(f => inFolder(f, 'x')), ['C:\\Team\\x', 'C:\\x', 'C:/Team/x', '/team/x', '/x'])
+  assert.ok(isInside('C:/Work/App', 'c:\\work\\') && isInside('C:\\Work\\App', 'C:/Work/App') && !isInside('C:/Workshop', 'C:\\Work'))
+  assert.ok(isInside('/w/App', '/w') && !isInside('/w/App', '/w/app'))
+  assert.equal(fileUrl("C:\\Users\\Ana O'Neill\\#1 é.html"), 'file:///C:/Users/Ana%20O%27Neill/%231%20%C3%A9.html')
+  assert.equal(chosenFrom('C%3A%5CEquipa%20%C3%A9\r\n', true), 'C:\\Equipa é')
+  assert.equal(chosenFrom('/Volumes/Team/\n', false), '/Volumes/Team/')
 }
 console.log('core tests passed')

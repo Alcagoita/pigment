@@ -1,20 +1,17 @@
 // What Pigment asks of Codex itself, through the app-server it ships: a tool of the Jira connection the person is
 // signed in to, a handoff written by a quiet copy of the chat, and the prompts' own words, to show and never keep.
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { toTokens } from './events.mjs'
-
-const BUNDLED = '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex'
-/** An app opened from the Dock has a short PATH, without the places Node.js and Codex install to. */
-export const ENV = { ...process.env, PATH: `${process.env.PATH ?? '/usr/bin:/bin'}:/opt/homebrew/bin:/usr/local/bin` }
-const codex = () => process.env.PIGMENT_CODEX || (existsSync(BUNDLED) ? BUNDLED : 'codex')
+import { codexCommand, ENV } from './system.mjs'
 
 /** One connection to Codex. Nothing here can hang: every request gives up in time. */
 function connect() {
-  const child = spawn(codex(), ['app-server'], { env: ENV, stdio: ['pipe', 'pipe', 'ignore'] })
+  const [codex, ...first] = codexCommand()
+  const child = spawn(codex, [...first, 'app-server'], { env: ENV, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
   const waiting = new Map(), hears = new Set()
   let n = 0, isClosed = false
   const end = () => { isClosed = true; for (const w of waiting.values()) w.no(new Error('Codex closed the connection')); waiting.clear() }
@@ -39,7 +36,7 @@ function connect() {
   })
   const ready = ask('initialize', { clientInfo: { name: 'pigment', title: 'Pigment', version: '1' }, capabilities: { experimentalApi: true } }).then(() => say({ method: 'initialized' }))
   ready.catch(() => {})
-  return { ask: async (...a) => { await ready; return ask(...a) }, on: h => { hears.add(h); return () => hears.delete(h) }, close: () => { isClosed = true; child.kill() }, isOpen: () => !isClosed }
+  return { ask: async (...a) => { await ready; return ask(...a) }, on: h => { hears.add(h); return () => hears.delete(h) }, close: () => { isClosed = true; child.stdin.end(); child.kill() }, isOpen: () => !isClosed }
 }
 
 let shared, idle
@@ -75,7 +72,8 @@ const SEARCH = 'searchJiraIssuesUsingJql'
 /** The connection with Jira's search: one of the person's MCP servers, else ChatGPT's Atlassian connector. */
 export async function findJiraServer(root) {
   let list
-  try { list = JSON.parse(execFileSync(codex(), ['mcp', 'list', '--json'], { cwd: root, env: ENV, encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] })) } catch {
+  const [codex, ...first] = codexCommand()
+  try { list = JSON.parse(execFileSync(codex, [...first, 'mcp', 'list', '--json'], { cwd: root, windowsHide: true, env: ENV, encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] })) } catch {
     return { why: "I couldn't check Codex's connections for Jira." }
   }
   const named = list.filter(s => s.enabled && /jira|atlassian/i.test(`${s.name} ${s.transport?.url ?? ''} ${(s.transport?.args ?? []).join(' ')}`))

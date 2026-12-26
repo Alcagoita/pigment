@@ -6,7 +6,8 @@ import {
   activeFor, addPrompt, ago, duration, emptyLedger, inDevelopment, isInside, mayMoveBranch, claimsBranch, ticketFor, cleanKey, keyNameFrom, keyPath, oldKeyPath, CONFIG_FILE, LOCAL_GITIGNORE, linesByFile, withLines, teamPost, deliver, handoffPrompt, hoursText, resumePrompt, lookText, NO_TICKET, teamNow, silentNote, parseConfig, parseLines,
   fillPercent, fillText, logTarget, keepsOffer, prune, climbRatio, signalsFor, statusFor, personName, modelName, modelsText, paneTitle, viewFrom, ticketFrom, timeFor, toLine, tokens, usd, modelLines,
 } from '../core/lib'
-import { addTo, findFolder, folderAnswer, folderFile, FOLDER_MARK, isSharedFile, newFolder, parseFolder, PICK_FOLDER } from '../core/folder'
+import { connectFolder, folderFile, FOLDER_MARK, isSharedFile, parseFolder, sharedPath } from '../core/folder'
+import { appendTo, canAddTo, chosenFrom, inFolder, lastName, openPage, pickFolder } from '../core/system'
 import { shareRequest, TEAM_FILES, withPigment } from '../core/team'
 import { promptTitle } from './claude'
 import { declineLog, JIRA_KEY, jiraServerFrom, logOffer, logWork, testingKey } from '../core/jira'
@@ -14,7 +15,7 @@ import { closeEnded, filesToShare, gatherSprint, runReport } from '../core/sprin
 import { reportAsk } from '../core/report'
 import { figureCells, figureSvg } from '../core/figures'
 import type { BranchOwner, Line, ProjectConfig } from '../core/lib'
-import type { SharedFolder } from '../core/folder'
+import type { Disk, SharedFolder } from '../core/folder'
 import type { Desk, Port } from '../core/port'
 
 const PANE = 'pigment'
@@ -67,6 +68,24 @@ type Ctx = Desk & {
   isChoosing?: boolean
 }
 
+/** The person's own folder. Windows has it under a name of its own; a HOME set there is some other program's. */
+async function homeOf($: EngineInterface): Promise<string | undefined> {
+  return (await $.env.get('USERPROFILE')) || (await $.env.get('HOME'))
+}
+async function onWindows($: EngineInterface): Promise<boolean> {
+  return (await $.env.get('OS')) === 'Windows_NT'
+}
+
+/**
+ * Keeps a file with a key or names in it, readable only by the person. On Windows their own folder is already private;
+ * elsewhere the file is made so, and what goes in it is never on a command line.
+ */
+async function keepPrivate($: EngineInterface, path: string, text: string): Promise<boolean> {
+  if (await onWindows($)) return $.fs.write(path, text).then(() => true, () => false)
+  const r = await $.process.run(['sh', '-c', 'umask 077; mkdir -p "$(dirname "$1")" && cat > "$1"', 'sh', path], { stdin: text }).catch(() => null)
+  return !!r && r.exitCode === 0
+}
+
 /** What the core's shared work needs from this engine (core/port.ts). */
 function port($: EngineInterface, c: Ctx): Port {
   const file = (path: string) => `${c.root}/${path}`
@@ -78,13 +97,11 @@ function port($: EngineInterface, c: Ctx): Port {
     write: (path, text) => $.fs.write(file(path), text),
     page: name => $.fs.read(`${$.plugin.root}/report/${name}`),
     saveHome: async (name, html) => {
-      const home = await $.env.get('HOME')
-      const r = home ? await $.process.run(
-        ['sh', '-c', 'umask 077; mkdir -p "$HOME/.pigment/reports" && cat > "$HOME/.pigment/reports/$1"', 'sh', name], { stdin: html },
-      ).catch(() => null) : null
-      return r && r.exitCode === 0 ? `${home}/.pigment/reports/${name}` : null
+      const home = await homeOf($)
+      const path = `${home}/.pigment/reports/${name}`
+      return home && (await keepPrivate($, path, html)) ? path : null
     },
-    open: path => openPage($, path),
+    open: path => openInBrowser($, path),
     json: (url, headers) => getJson($, url, headers),
     post: (url, headers, body) => $.http.fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', ...headers }, body }),
     git: async args => {
@@ -147,7 +164,7 @@ async function loadConfig($: EngineInterface, c: Ctx) {
   c.server = c.config?.serverUrl || settingsServer
   // The key: the file kept for this very server, else Pigment's own setting when it was given for this server too.
   // The project's file names the server, so a key whose server isn't known waits for the person's word.
-  const home = await $.env.get('HOME')
+  const home = await homeOf($)
   c.teamKey = await keyIn($, keyPath(home, c.server))
   const setting = (c.o.teamKey ?? '').trim()
   if (!c.teamKey && setting && keyNameFrom(settingsServer) !== '' && keyNameFrom(settingsServer) === keyNameFrom(c.server)) c.teamKey = setting
@@ -161,7 +178,7 @@ async function loadConfig($: EngineInterface, c: Ctx) {
 /** Whether the project's shared folder is known here and there right now: its drive may be off, or its app not running. */
 async function lookForFolder($: EngineInterface, c: Ctx) {
   const id = c.config?.folder
-  c.shared = id ? parseFolder(await keyIn($, folderFile(await $.env.get('HOME'), id))) ?? undefined : undefined
+  c.shared = id ? parseFolder(await keyIn($, folderFile(await homeOf($), id))) ?? undefined : undefined
   const hasFolder = !!c.shared && (await $.fs.exists(`${c.shared.path}/${FOLDER_MARK}`).catch(() => false))
   c.status = statusFor(c.config, { serverUrl: (c.o.serverUrl ?? '').trim(), teamKey: c.teamKey, hasFolder })
 }
@@ -174,23 +191,19 @@ async function keyIn($: EngineInterface, file: string | null): Promise<string> {
 
 /** "Yes, connect": the person says this is their team's server, so the key from an earlier version is kept for it. */
 async function useOldKey($: EngineInterface, c: Ctx) {
-  await saveKey($, c, (c.o.teamKey ?? '').trim() || (await keyIn($, oldKeyPath(await $.env.get('HOME'), c.server))))
+  await saveKey($, c, (c.o.teamKey ?? '').trim() || (await keyIn($, oldKeyPath(await homeOf($), c.server))))
 }
 
 /** A pasted key: checked with the server, then kept on this computer only (a file only you can read). */
 async function saveKey($: EngineInterface, c: Ctx, text: string) {
   const key = cleanKey(text)
   if (!key) { $.ui.toast("That doesn't look like a team key. It's one long line of letters and numbers."); return }
-  const name = keyNameFrom(c.server)
-  if (!name) { $.ui.toast("The team server's address has to start with https. Nothing was sent or saved."); return }
+  if (!keyNameFrom(c.server)) { $.ui.toast("The team server's address has to start with https. Nothing was sent or saved."); return }
   const check = await $.http.fetch(`${c.server}/v1/live`, { headers: { authorization: `Bearer ${key}` } }).catch(() => null)
   if (!check) { $.ui.toast("I couldn't reach the team server just now. Nothing was saved; try again in a moment."); return }
   if (check.status === 401) { $.ui.toast("The team server didn't accept that key. Check it with whoever set up the project."); return }
-  const r = await $.process.run(
-    ['sh', '-c', 'umask 077; mkdir -p "$HOME/.pigment/keys" && cat > "$HOME/.pigment/keys/$1.txt"', 'sh', name],
-    { stdin: key },
-  ).catch(() => null)
-  if (!r || r.exitCode !== 0) { $.ui.toast("I couldn't save the key on this computer. Nothing changed."); return }
+  const file = keyPath(await homeOf($), c.server)
+  if (!file || !(await keepPrivate($, file, key))) { $.ui.toast("I couldn't save the key on this computer. Nothing changed."); return }
   await loadConfig($, c)
   const left = await flush($, c)
   await update($, work, (x): Work => ({ ...x, storage: c.status, waiting: left, storageCard: 'hidden' }))
@@ -223,8 +236,9 @@ async function appendLocal($: EngineInterface, c: Ctx, lines: Line[]) {
 
 /** Adds lines to this computer's own file in the shared folder. Throws when it couldn't, and they keep waiting. */
 async function appendShared($: EngineInterface, c: Ctx, lines: Line[]) {
-  const { argv, stdin } = addTo(c.shared!, lines)
-  const r = await $.process.run(argv, { stdin })
+  const folder = c.shared!
+  const argv = appendTo(sharedPath(folder, lines), inFolder(folder.path, FOLDER_MARK), await onWindows($))
+  const r = await $.process.run(argv, { stdin: withLines('', lines) })
   if (r.exitCode !== 0) throw new Error("the shared folder didn't take it")
 }
 
@@ -262,10 +276,10 @@ async function migrate($: EngineInterface, c: Ctx) {
  * database and team key, keeps both, and deploys the newer server. Says why it stopped, or nothing when it worked.
  */
 async function runSetup($: EngineInterface, c: Ctx, button: string, busy: () => Promise<unknown>): Promise<string | null> {
-  const node = await $.process.run(['sh', '-c', 'command -v npx']).catch(() => null)
+  const node = await $.process.run(['node', '--version']).catch(() => null)
   if (!node || node.exitCode !== 0) return `Node.js is needed first, from nodejs.org. Install it, then press ${button} again.`
   await busy()
-  const r = await $.process.run(['bash', `${$.plugin.root}/server/setup.sh`, '--project', c.root], { timeoutMs: 10 * 60_000 }).catch(() => null)
+  const r = await $.process.run(['node', `${$.plugin.root}/server/setup.mjs`, '--project', c.root], { timeoutMs: 10 * 60_000 }).catch(() => null)
   if (!r) return `It took longer than ten minutes, so I stopped. Press ${button} to carry on from where it got to.`
   if (r.exitCode !== 0) {
     const why = (r.stderr || r.stdout).trim().split('\n').filter(Boolean).pop() ?? ''
@@ -358,6 +372,18 @@ async function chooseLocal($: EngineInterface, c: Ctx) {
   $.ui.toast('Done. I\'ll keep the numbers in .pigment/ in this project, out of git.')
 }
 
+/** This computer's files, for the core. */
+async function diskOf($: EngineInterface): Promise<Disk> {
+  const isWindows = await onWindows($)
+  return {
+    home: (await homeOf($)) ?? '',
+    isFolder: path => $.fs.stat(path).then(s => s.kind === 'dir', () => false),
+    read: async path => ((await $.fs.exists(path).catch(() => false)) ? $.fs.read(path).catch(() => null) : null),
+    write: (path, text) => $.fs.write(path, text),
+    canAddTo: async folder => (await $.process.run(canAddTo(folder, isWindows)).catch(() => null))?.exitCode === 0,
+  }
+}
+
 /**
  * "Choose the folder": a new project's folder is made inside the one chosen, and the project's shared file names it;
  * where a teammate already did that, theirs is found. `typed`: a path given instead of the window.
@@ -368,14 +394,15 @@ async function chooseFolder($: EngineInterface, c: Ctx, typed = '') {
   try {
     let chosen = typed.trim()
     if (!chosen) {
-      const r = await $.process.run(PICK_FOLDER, { timeoutMs: 10 * 60_000 }).catch(() => null)
+      const isWindows = await onWindows($)
+      const r = await $.process.run(pickFolder(isWindows), { timeoutMs: 10 * 60_000 }).catch(() => null)
       if (!r || r.exitCode !== 0) { $.ui.toast("I couldn't open a window to choose it. Paste the folder's path in the panel instead."); return }
-      chosen = r.stdout.trim()
+      chosen = chosenFrom(r.stdout, isWindows)
       if (!chosen) return
     }
     const id = c.config?.folder
-    const r = await $.process.run(id ? findFolder(chosen, id) : newFolder(chosen, c.root.split('/').pop() ?? '')).catch(() => null)
-    const found = folderAnswer(r && r.exitCode === 0 ? r.stdout : null, id)
+    if (chosen.startsWith('\\\\')) { $.ui.toast("Claude Code can't read a network address like that. Give it a drive letter in Explorer (Map network drive), then choose it there."); return }
+    const found = await connectFolder(await diskOf($), chosen, lastName(c.root), id)
     if (found.why !== undefined) { $.ui.toast(found.why); return }
     if (!id) {
       const config: ProjectConfig = { version: 1, storage: 'folder', folder: found.id }
@@ -504,8 +531,8 @@ async function report($: EngineInterface, c: Ctx, args: string): Promise<string>
 }
 
 /** Opens a page in the person's browser; false where there is none to open (a remote machine, say). */
-async function openPage($: EngineInterface, path: string): Promise<boolean> {
-  const r = await $.process.run(['sh', '-c', 'if command -v open >/dev/null 2>&1; then open "$1"; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$1"; else exit 1; fi', 'sh', path]).catch(() => null)
+async function openInBrowser($: EngineInterface, path: string): Promise<boolean> {
+  const r = await $.process.run(openPage(path, await onWindows($))).catch(() => null)
   return !!r && r.exitCode === 0
 }
 
@@ -1162,7 +1189,7 @@ export const register: Register = (on, options) => {
               <Text tabular>{usd(s.summary.usd)} · {s.summary.prompts} prompts · {duration(s.summary.activeMs)} worked</Text>,
               <Text dimColor size="footnote">Saved to {s.summary.path}</Text>,
               <Box flexDirection="row" gap={1}>
-                {s.summary.page ? <Button key="summary-open" variant="primary" label="Open the report" onPress={async () => { if (!(await openPage($, `${c.root}/${s.summary?.page}`))) $.ui.toast(`It's in ${s.summary?.page}.`) }} /> : null}
+                {s.summary.page ? <Button key="summary-open" variant="primary" label="Open the report" onPress={async () => { if (!(await openInBrowser($, `${c.root}/${s.summary?.page}`))) $.ui.toast(`It's in ${s.summary?.page}.`) }} /> : null}
                 <Button key="summary-copy" label="Copy the summary" onPress={async () => {
                   const r = await $.ui.copy({ text: s.summary?.text ?? '', surface: e.surface })
                   $.ui.toast(r.isCopied ? 'Copied.' : `It's in ${s.summary?.path}.`)

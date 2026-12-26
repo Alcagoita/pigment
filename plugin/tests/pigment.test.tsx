@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { modelLines, fromLines, activeFor, addPrompt, climbRatio, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS, resumePrompt } from '../core/lib'
-import { PICK_FOLDER } from '../core/folder'
+import { pickFolder } from '../core/system'
 import { issuesFrom, jiraServerFrom, mcpJson } from '../core/jira'
 import { REMINDER_COMMAND, shareRequest, withPigment } from '../core/team'
 import { promptTitle } from '../hooks/claude'
@@ -47,9 +47,16 @@ test('task totals add up across sessions; the sprint lists its tickets', () => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type TestOn = Parameters<Extract<Parameters<typeof test>[1], (...args: any[]) => any>>[1]
 
-function engine(on: TestOn, branch: string | { name: string }, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; run?: (argv: string[], stdin?: string) => { exitCode: number; stdout?: string } | undefined; setup?: (argv: string[]) => { exitCode: number; stderr?: string }; git?: Record<string, { exitCode?: number; stdout: string }>; context?: { tokens: number; window: number; compactAt?: number }; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
+function engine(on: TestOn, branch: string | { name: string }, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; run?: (argv: string[], stdin?: string) => { exitCode: number; stdout?: string } | undefined; setup?: (argv: string[]) => { exitCode: number; stderr?: string }; isWindows?: boolean; git?: Record<string, { exitCode?: number; stdout: string }>; context?: { tokens: number; window: number; compactAt?: number }; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
   const store = new Map<string, unknown>()
-  on('env.get', (_, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? '/home/t' : undefined }))
+  const env: Record<string, string> = opts.isWindows ? { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\t', HOME: '/c/other' } : { HOME: '/home/t' }
+  on('env.get', (_, e) => ({ value: env[(e as unknown as { name: string }).name] }))
+  on('fs.stat', (_, e) => {
+    const p = (e as unknown as { path: string }).path.replace(/\/$/, '')
+    const isDir = [...files.keys()].some(k => k.startsWith(p + '/') || k.startsWith(p + '\\'))
+    if (!files.has(p) && !isDir) throw new Error('fs.stat failed: ENOENT')
+    return { value: { kind: isDir ? 'dir' : 'file', size: 1, mtimeMs: 0, isLink: false } } as never
+  })
   on('fs.exists', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.has(p) || [...files.keys()].some(k => k.startsWith(p + '/')) } })
   on('fs.read', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.get(p) ?? (/\/report\/(sprint|people|evolution)\.html$/.test(p) ? 'PAGE /*BRAND*/ /*DATA*/' : p.endsWith('/report/brand.css') ? 'LOOK' : '') } })
   on('fs.write', (_, e) => { const a = e as unknown as { path: string; text: string }; files.set(a.path, a.text); return { value: undefined } })
@@ -95,13 +102,13 @@ function engine(on: TestOn, branch: string | { name: string }, cost: { usd: numb
     const a = e as unknown as { argv: string[]; init?: { stdin?: string } }
     const own = opts.run?.(a.argv, a.init?.stdin)
     if (own) return { value: { exitCode: own.exitCode, stdout: own.stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-    if (a.argv[0] === 'bash' && opts.setup) {
+    if (a.argv[0] === 'node' && a.argv[1] !== '--version' && opts.setup) {
       const r = opts.setup(a.argv)
       return { value: { exitCode: r.exitCode, stdout: '', stderr: r.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     if (a.argv[0] === 'sh') {
       opts.runs?.push({ argv: a.argv, stdin: a.init?.stdin })
-      files.set('/home/t/.pigment/keys/' + a.argv[a.argv.length - 1] + '.txt', a.init?.stdin ?? '')
+      if (a.argv[2]!.startsWith('umask 077;')) files.set(a.argv.at(-1)!, a.init?.stdin ?? '')
     }
     if (a.argv[0] === 'git' && a.argv[1] !== 'branch') {
       const g = opts.git?.[a.argv[1] ?? '']
@@ -226,27 +233,20 @@ test('first run asks where to keep the numbers; "Just on this computer" writes t
   await ui.unmount()
 })
 
-/** A computer with a shared folder: the scripts themselves are tried in core/test.mjs. */
-function sharedDrive(files: Map<string, string>, id = 'pigment-app-0a1b') {
-  const dir = `/drive/Team/${id}`
-  const drive = { isOn: true, picks: '/drive/Team/' as string | null, dir, id }
-  const put = () => { files.set(`${dir}/pigment.json`, '{}'); files.set(`/home/t/.pigment/folders/${id}.txt`, `${dir}\nabcdef\n`) }
+/** A computer with a shared folder, and a window to choose it that answers with `picks`; null: there is no window. The scripts themselves are tried in core/test.mjs. */
+function sharedDrive(files: Map<string, string>, id = '') {
+  files.set('/drive/Team/readme.txt', '')
+  files.set('/drive/Other/readme.txt', '')
+  const drive = { picks: '/drive/Team/' as string | null, dir: () => [...files.keys()].find(k => /\/pigment-app-[0-9a-f]{4}\/pigment\.json$/.test(k))?.replace('/pigment.json', '') ?? '' }
+  if (id) files.set(`/drive/Team/${id}/pigment.json`, '{}')
   const run = (argv: string[], stdin?: string) => {
-    if (argv[2] === PICK_FOLDER[2]) return drive.picks === null ? { exitCode: 3 } : { exitCode: 0, stdout: drive.picks + '\n' }
-    if (argv[6] === 'new' || argv[6] === 'find') {
-      if (argv[4]!.replace(/\/$/, '') !== '/drive/Team') return { exitCode: 0, stdout: 'other\n' }
-      put()
-      return { exitCode: 0, stdout: `ok\n${id}\n${dir}\n` }
-    }
-    if (argv[2]?.includes('cat >> ')) {
-      if (!files.has(`${argv[4]}/pigment.json`)) return { exitCode: 1 }
-      const path = `${argv[4]}/${argv[5]}`
-      files.set(path, (files.get(path) ?? '') + stdin)
-      return { exitCode: 0 }
-    }
-    return undefined
+    if (argv[2] === pickFolder(false)[2]) return drive.picks === null ? { exitCode: 3 } : { exitCode: 0, stdout: drive.picks + '\n' }
+    if (!argv[2]?.includes('cat >> ')) return undefined
+    if (!files.has(argv[5]!)) return { exitCode: 1 }
+    files.set(argv[4]!, (files.get(argv[4]!) ?? '') + stdin)
+    return { exitCode: 0 }
   }
-  return { drive, run, put }
+  return { drive, run }
 }
 const linesOf = (text: string | undefined) => (text ?? '').trim().split('\n').filter(Boolean).map(l => JSON.parse(l) as { ticket: string; person: string; usd: number })
 
@@ -274,17 +274,17 @@ test('"In a shared folder": the folder is chosen in a window, the project names 
   drive.picks = '/drive/Team/'
   await ui.press({ key: 'folder-choose' })
   await clock.advance(1)
-  expect(JSON.parse(files.get('/work/app/.pigment/config.json') ?? '{}')).toEqual({ version: 1, storage: 'folder', folder: drive.id })
-  const mine = [...files.keys()].find(k => k.startsWith(`${drive.dir}/ana-`))!
-  expect(mine).toMatch(/\/ana-\d{4}-\d{2}\.abcdef\.jsonl$/)
+  expect(JSON.parse(files.get('/work/app/.pigment/config.json') ?? '{}')).toEqual({ version: 1, storage: 'folder', folder: drive.dir().split('/').pop() })
+  const mine = [...files.keys()].find(k => k.startsWith(`${drive.dir()}/ana-`))!
+  expect(mine).toMatch(/\/ana-\d{4}-\d{2}\.[0-9a-f]{6}\.jsonl$/)
   expect(linesOf(files.get(mine)).map(l => [l.ticket, l.person, Math.round(l.usd * 100)])).toEqual([['KAN-55', 'Ana', 30]])
   expect([...files.keys()].some(k => k.startsWith('/work/app/.pigment/') && k.endsWith('.jsonl'))).toBe(false)
   expect(await ui.find({ type: 'Text', text: /shared folder/ })).toBeFalsy()
 
   // Rui works in Codex on another computer; a copy the sync made beside a file isn't counted twice.
   const rui = JSON.stringify({ at: (JSON.parse(files.get(mine)!) as { at: number }).at, session: 'r', person: 'Rui', ticket: 'KAN-55', usd: 5, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, activeMs: 0, tool: 'codex' }) + '\n'
-  files.set(`${drive.dir}/rui-1970-01.012345.codex.jsonl`, rui)
-  files.set(`${drive.dir}/rui-1970-01.012345.codex-MacBook.jsonl`, rui)
+  files.set(`${drive.dir()}/rui-1970-01.012345.codex.jsonl`, rui)
+  files.set(`${drive.dir()}/rui-1970-01.012345.codex-MacBook.jsonl`, rui)
   await $.command.run({ command: 'pigment', args: 'manager' } as never)
   await clock.advance(1)
   expect(await ui.find({ type: 'Text', text: /counted in the shared folder\./ })).toBeTruthy()
@@ -310,17 +310,18 @@ test('a teammate is asked where the shared folder is; while it is away the numbe
   expect(await ui.find({ type: 'Text', text: /^1 waiting to reach the shared folder/ })).toBeTruthy()
   await $.command.run({ command: 'pigment', args: 'folder /drive/Other' } as never)
   await clock.advance(1)
-  expect([...files.keys()].some(k => k.startsWith('/drive/'))).toBe(false)
+  expect(files.has(`/home/t/.pigment/folders/${id}.txt`)).toBe(false)
   await $.command.run({ command: 'pigment', args: 'folder /drive/Team' } as never)
   await clock.advance(1)
-  const mine = () => linesOf(files.get([...files.keys()].find(k => k.startsWith(`${drive.dir}/rui-`)) ?? ''))
+  const mine = () => linesOf(files.get([...files.keys()].find(k => k.startsWith(`/drive/Team/${id}/rui-`)) ?? ''))
   expect(mine().length).toBe(1)
 
-  files.delete(`${drive.dir}/pigment.json`)
+  const mark = `${drive.dir()}/pigment.json`
+  files.delete(mark)
   await turn(0.5)
   expect(mine().length).toBe(1)
   expect(await ui.find({ type: 'Text', text: /^1 waiting to reach the shared folder/ })).toBeTruthy()
-  files.set(`${drive.dir}/pigment.json`, '{}')
+  files.set(mark, '{}')
   await turn(0.9)
   expect(mine().map(l => Math.round(l.usd * 100))).toEqual([20, 30, 40])
   expect(await ui.find({ type: 'Text', text: /waiting to reach/ })).toBeFalsy()
@@ -345,8 +346,8 @@ test('"In my cloud": one button runs the setup Pigment ships, and the project is
   expect(await ui.find({ type: 'Text', text: /^Keep the numbers in your cloud\?$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /Pigment's README/ })).toBeFalsy()
   await ui.press({ key: 'storage-setup' })
-  expect(ran[0]).toBe('bash')
-  expect(ran[1]).toMatch(/\/server\/setup\.sh$/)
+  expect(ran[0]).toBe('node')
+  expect(ran[1]).toMatch(/\/server\/setup\.mjs$/)
   expect(ran.slice(2)).toEqual(['--project', '/work/app'])
   expect(await ui.find({ type: 'Text', text: /^Your team server is ready$/ })).toBeTruthy()
   await ui.press({ key: 'storage-done' })
@@ -1052,7 +1053,7 @@ test('/pigment sprint 23 writes and opens the report, any time; people is its ow
 
   const who = await $.command.run({ command: 'pigment', args: 'sprint 23 people' } as never) as { text?: string }
   expect(who.text).toMatch(/^Cost by person for Sprint 23 is open in your browser\. It's saved in \/home\/t\/\.pigment\/reports\/app-sprint-23-people\.html\.$/)
-  const saved = runs.find(x => x.argv.at(-1) === 'app-sprint-23-people.html')!
+  const saved = runs.find(x => x.argv.at(-1)!.endsWith('/app-sprint-23-people.html'))!
   expect(saved.argv[2]).toMatch(/^umask 077;/)
   expect(saved.stdin).toMatch(/"name":"Ana"/)
   expect([...files.keys()].some(k => k.startsWith('/work/app') && /people/.test(k))).toBe(false)
@@ -1079,7 +1080,7 @@ test('/pigment evolution is the team; people is one private page for every devel
   expect(page).not.toMatch(/Ana|Rui/)
 
   expect(await ask('evolution people')).toBe("Each developer's evolution is open in your browser. It's saved in /home/t/.pigment/reports/app-evolution-people.html.")
-  const saved = runs.find(x => x.argv.at(-1) === 'app-evolution-people.html')!
+  const saved = runs.find(x => x.argv.at(-1)!.endsWith('/app-evolution-people.html'))!
   expect(saved.argv[2]).toMatch(/^umask 077;/)
   expect(saved.stdin).toMatch(/"name":"Ana".*"name":"Rui"/)
   expect([...files.keys()].some(k => k.startsWith('/work/app') && /people/.test(k))).toBe(false)
@@ -1459,8 +1460,30 @@ test('a developer pastes the team key: checked, saved on this computer, connecte
   expect(runs.length).toBe(1)
   expect(runs[0]!.stdin).toBe('k3y-0123456789abcdef')       // the key goes in on stdin,
   expect(runs[0]!.argv.join(' ')).not.toMatch(/k3y-/)        // never on the command line
-  expect(runs[0]!.argv[runs[0]!.argv.length - 1]).toBe('pigment-brush.team.workers.dev')
+  expect(runs[0]!.argv.at(-1)).toBe('/home/t/.pigment/keys/pigment-brush.team.workers.dev.txt')
   expect(await ui.find({ type: 'Text', text: /^Developer setup$/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('on Windows: the key and a report are kept without a shell, and the page opens', async ($, on) => {
+  const files = new Map([...REPORT_FILES(), ['/work/app/.pigment/config.json', CLOUD]])
+  for (const k of [...files.keys()]) if (k.startsWith('/home/')) files.delete(k)
+  const ran: string[][] = []
+  engine(on, 'KAN-9-x', { usd: 0, percent: 10 }, files, [], {
+    isWindows: true, now: at(15, 12), mcp: { server: 'atl', call: jira23 }, run: argv => { ran.push(argv); return undefined },
+    fetch: url => (url.includes('/v1/days') ? days23 : []),
+  })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...pane('Pigment · Your work'), surface: 'desktop' })
+  await ui.input({ key: 'team-key', text: 'k3y-0123456789abcdef' } as never)
+  // Tried on a Mac or Linux, whose engine takes C:\ for a name in the project: only where it was put matters here.
+  const kept = (end: string) => files.get([...files.keys()].find(k => k.endsWith(`C:\\Users\\t/.pigment/${end}`)) ?? '')
+  expect(kept('keys/pigment-brush.team.workers.dev.txt')).toBe('k3y-0123456789abcdef')
+  await $.command.run({ command: 'pigment', args: 'sprint 23 people' } as never)
+  expect(kept('reports/app-sprint-23-people.html')).toMatch(/"name":"Ana"/)
+  expect(ran.some(a => a[0] === 'sh')).toBe(false)
+  expect(ran.at(-1)![0]).toBe('powershell.exe')
+  expect(ran.at(-1)!.at(-1)).toContain("Start-Process 'file:///C:/Users/t/.pigment/reports/app-sprint-23-people.html'")
   await ui.unmount()
 })
 

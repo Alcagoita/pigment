@@ -1,0 +1,52 @@
+# Pigment on a Mac, Windows and Linux: its own tests, then the real Codex with Pigment in it (codex/try.mjs).
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node plugin/core/test.mjs
+      - run: node plugin/server/test.mjs
+        if: always()
+      - run: node plugin/codex/test.mjs
+        if: always()
+  codex:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global @openai/codex
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xclip xdg-utils zenity xdotool openbox
+          printf '#!/bin/sh\nexit 0\n' > "$RUNNER_TEMP/browser" && chmod +x "$RUNNER_TEMP/browser"
+          BROWSER="$RUNNER_TEMP/browser" xvfb-run -a sh -c 'openbox & node plugin/codex/try.mjs desk'
+      - if: runner.os == 'Windows'
+        run: node plugin/codex/try.mjs desk
+      - if: runner.os == 'macOS'
+        run: node plugin/codex/try.mjs

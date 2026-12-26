@@ -8,7 +8,7 @@ import { isBeatDue, note, toTokens } from './events.mjs'
 const now = Date.now()
 
 /** The same file again, on its own, for work the chat shouldn't wait for. */
-const later = (what, session) => spawn(process.execPath, [fileURLToPath(import.meta.url), what, session], { detached: true, stdio: 'ignore' }).unref()
+const later = (what, session) => spawn(process.execPath, [fileURLToPath(import.meta.url), what, session], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
 
 async function main() {
   const store = () => import('./store.mjs')

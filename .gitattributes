@@ -1,0 +1,4 @@
+# cmd.exe needs its own line endings, whatever the computer it was cloned on; sh needs the other kind.
+*.cmd -text
+plugin/codex/run text eol=lf
+*.sh text eol=lf

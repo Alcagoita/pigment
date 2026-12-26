@@ -9,6 +9,8 @@ import { fromLines, liveFrom, NO_TICKET, openQuiet, peopleCost, peopleFrom, quie
 // @ts-ignore
 import { brandPage, comparable, costsFrom, daysFrom, evolutionReport, fillPage, monthFrom, monthName, monthReport, monthSpan, peopleReport, pickSprint, sprintReport, sprintSpan, sprintsFrom } from './report.ts'
 // @ts-ignore
+import { lastName } from './system.ts'
+// @ts-ignore
 import { findJira, JIRA_KEY, jiraBase, jiraSearch, jiraSprint, sprintIssues, SPRINT_FIELDS } from './jira.ts'
 
 // ── Reports: a sprint or a month, whenever they're asked for ─────────
@@ -121,7 +123,7 @@ async function buildEvolution(p: Port, c: Desk, isPeople: boolean): Promise<Evol
   return evolutionReport(periods, left, firstAt, projectName(c), jiraSite(c, link), isPeople)
 }
 
-function projectName(c: Desk): string { return c.root.replace(/\/+$/, '').split('/').pop() || 'Project' }
+function projectName(c: Desk): string { return lastName(c.root) || 'Project' }
 function jiraSite(c: Desk, link: JiraLink): string { return link.kind === 'rest' ? jiraBase(c) : link.url ?? '' }
 
 async function template(p: Port, page: 'sprint' | 'people' | 'evolution'): Promise<string> {

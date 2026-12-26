@@ -9,9 +9,10 @@ import { askCopy, closeApp } from './app.mjs'
 import { checkOffer, closeSummary, forgetSprint, missingFor, offerPigment, pressLog, pressLogLater, report, requestFor, summaryOf, underWay } from './desk.mjs'
 import { note } from './events.mjs'
 import {
-  chooseFolder, chooseLocal, closeSetup, connection, copy, forgetToken, isCounted, openPage, readChat, saveSettings, send, setPrefs, settle, setValue,
+  chooseFolder, chooseLocal, closeSetup, connection, forgetToken, isCounted, readChat, saveSettings, send, setPrefs, settle, setValue,
   startSetup, useCopiedKey, useCopiedToken, useOldKey, write,
 } from './store.mjs'
+import { copy, openInBrowser } from './system.mjs'
 import { hiddenKey, viewFor } from './view.mjs'
 
 const URI = 'ui://pigment/pigment'
@@ -143,7 +144,7 @@ async function press(session, { button, value, settings }) {
     case 'log': return pressLog(place, chat)
     case 'log-later': await pressLogLater(place, chat); return ''
     case 'report': start(session, 'report', () => report(place, chat, value ?? '')); return 'Putting the report together…'
-    case 'summary-open': { const s = summaryOf(place); return !s?.page || openPage(join(root, s.page)) ? '' : `It's in ${s.page}.` }
+    case 'summary-open': { const s = summaryOf(place); return !s?.page || await openInBrowser(join(root, s.page)) ? '' : `It's in ${s.page}.` }
     case 'summary-copy': { const s = summaryOf(place); return !s ? '' : copy(s.text) ? 'Copied.' : `It's in ${s.path}.` }
     case 'summary-close': closeSummary(place); return ''
     default: return ''

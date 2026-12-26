@@ -2,21 +2,20 @@
 // team server for the numbers. The hook and the panel are separate, short processes, so everything shared is a
 // file: a chat's events are only ever added to, and the rest changes under a lock.
 import { createHash } from 'node:crypto'
-import { execFile, execFileSync, spawn } from 'node:child_process'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import {
   addPrompt, claimsBranch, cleanKey, CONFIG_FILE, deliver, emptyLedger, isInside, keyNameFrom, keyPath, linesByFile, LOCAL_GITIGNORE, NO_TICKET,
   oldKeyPath, parseConfig, parseLines, personName, prune, slug, statusFor, teamPost, ticketFrom, toLine, withLines,
 } from '../core/lib.ts'
-import { addTo, findFolder, folderAnswer, folderFile, FOLDER_MARK, isSharedFile, newFolder, parseFolder, PICK_FOLDER } from '../core/folder.ts'
+import { connectFolder, folderFile, FOLDER_MARK, isSharedFile, parseFolder, sharedPath } from '../core/folder.ts'
 import { testingKey } from '../core/jira.ts'
-import { ENV } from './app.mjs'
 import { emptyChat, fold, taskFor } from './count.mjs'
 import { CHATS, DIR, eventsFile, isId, touchBeat } from './events.mjs'
+import { askFolder, clipboard, ENV, find, isWindows, stopAll } from './system.mjs'
 
 export const HOME = homedir()
 const PROJECTS = join(DIR, 'projects')
@@ -27,7 +26,11 @@ export function write(file, text, mode) {
   mkdirSync(dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
   writeFileSync(tmp, text, mode ? { mode } : {})
-  renameSync(tmp, file)
+  for (let tries = 0; ; tries++) {
+    // Windows refuses while someone reads the old one: that takes a moment.
+    try { return renameSync(tmp, file) } catch (err) { if (!isWindows || tries === 50) { rmSync(tmp, { force: true }); throw err } }
+    sleep(20)
+  }
 }
 const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
@@ -36,7 +39,7 @@ function take(name, waitMs) {
   mkdirSync(DIR, { recursive: true })
   const lock = join(DIR, `${name}.lock`)
   for (const until = Date.now() + waitMs; ;) {
-    try { mkdirSync(lock); return () => rmSync(lock, { recursive: true, force: true }) } catch (err) { if (err.code !== 'EEXIST') throw err }
+    try { mkdirSync(lock); return () => rmSync(lock, { recursive: true, force: true }) } catch (err) { if (err.code !== 'EEXIST' && !(isWindows && err.code === 'EPERM')) throw err } // Windows: one on its way out
     try { if (Date.now() - statSync(lock).mtimeMs > 60_000) { rmSync(lock, { recursive: true, force: true }); continue } } catch { continue }
     if (Date.now() >= until) return null
     sleep(20)
@@ -47,7 +50,7 @@ function take(name, waitMs) {
 
 /** What git says; null when it couldn't. */
 export function gitSays(cwd, args) {
-  try { return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return null }
+  try { return execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim() } catch { return null }
 }
 const git = (cwd, args) => gitSays(cwd, args) ?? ''
 
@@ -269,10 +272,21 @@ export async function send(place, budgetMs = 10_000) {
   } finally { done() }
 }
 
-/** Adds to this computer's own file in the shared folder. Throws when it couldn't, and they keep waiting. */
+/** Adds to this computer's own file in the shared folder. Throws when the folder isn't there, as when its drive is off, and they keep waiting. */
 function appendShared(folder, lines) {
-  const { argv: [cmd, ...args], stdin } = addTo(folder, lines)
-  execFileSync(cmd, args, { input: stdin, timeout: 10_000, stdio: ['pipe', 'ignore', 'ignore'] })
+  readFileSync(join(folder.path, FOLDER_MARK))
+  const file = sharedPath(folder, lines), last = lastLetter(file)
+  // Only added to, in one write, so two chats of this computer can't lose each other's.
+  appendFileSync(file, withLines(last, lines).slice(last.length))
+}
+/** A file's last letter, enough to know whether its last row was closed. */
+function lastLetter(file) {
+  if (!existsSync(file)) return ''
+  const fd = openSync(file, 'r')
+  try {
+    const { size } = statSync(file), b = Buffer.alloc(1)
+    return size && readSync(fd, b, 0, 1, size - 1) ? b.toString('latin1') : ''
+  } finally { closeSync(fd) }
 }
 
 function appendLocal(root, lines) {
@@ -310,21 +324,26 @@ export function chooseLocal(root) {
   write(join(root, '.pigment', '.gitignore'), LOCAL_GITIGNORE)
 }
 
-const run = promisify(execFile)
+const disk = {
+  home: HOME,
+  isFolder: async path => { try { return statSync(path).isDirectory() } catch { return false } },
+  read: async path => { try { return readFileSync(path, 'utf8') } catch { return null } },
+  write: async (path, text) => write(path, text),
+  canAddTo: async folder => {
+    const file = join(folder, `.pigment-${process.pid}.tmp`)
+    try { writeFileSync(file, ''); rmSync(file); return true } catch { return false }
+  },
+}
 /**
  * "Choose the folder": a new project's folder is made inside the one chosen, and the project's shared file names it;
  * where a teammate already did that, theirs is found. `typed`: a path given instead of the window. What came of it, in a sentence.
  */
 export async function chooseFolder(place, typed = '') {
-  let chosen = typed.trim()
-  if (!chosen) {
-    const [cmd, ...args] = PICK_FOLDER
-    try { chosen = (await run(cmd, args, { env: ENV, timeout: 10 * 60_000 })).stdout.trim() } catch { return { said: "I couldn't open a window to choose it. Paste the folder's path in the panel instead." } }
-    if (!chosen) return { said: '' }
-  }
+  const chosen = typed.trim() || await askFolder()
+  if (chosen === null) return { said: "I couldn't open a window to choose it. Paste the folder's path in the panel instead." }
+  if (!chosen) return { said: '' }
   const id = connection(place).config?.folder
-  const [cmd, ...args] = id ? findFolder(chosen, id) : newFolder(chosen, basename(place.root))
-  const found = folderAnswer(await run(cmd, args, { timeout: 20_000 }).then(r => r.stdout, () => null), id)
+  const found = await connectFolder(disk, chosen, basename(place.root), id)
   if (found.why !== undefined) return { said: found.why }
   if (!id) write(join(place.root, CONFIG_FILE), JSON.stringify({ version: 1, storage: 'folder', folder: found.id }, null, 2) + '\n')
   return { said: `Done. I'll keep this project's numbers in ${found.path}.`, isDone: true }
@@ -342,12 +361,12 @@ const isAlive = pid => { try { process.kill(pid, 0); return true } catch { retur
  */
 export function startSetup(root, kind = 'setup') {
   if (setupState(root)?.is === 'busy') return ''
-  try { execFileSync('sh', ['-c', 'command -v npx && command -v node'], { env: ENV, stdio: 'ignore' }) } catch { return 'Node.js is needed first, from nodejs.org. Install it, then press the button again.' }
+  if (!find('npx') || !find('node')) return 'Node.js is needed first, from nodejs.org. Install it, then press the button again.'
   mkdirSync(DIR, { recursive: true })
   rmSync(setupExit(root), { force: true })
   const log = openSync(setupLog(root), 'w', 0o600)
-  const script = fileURLToPath(new URL('../server/setup.sh', import.meta.url))
-  const p = spawn('sh', ['-c', 'bash "$1" --project "$2"; echo $? > "$3"', 'sh', script, root, setupExit(root)], { env: ENV, cwd: root, detached: true, stdio: ['ignore', log, log] })
+  const script = fileURLToPath(new URL('../server/setup.mjs', import.meta.url))
+  const p = spawn(process.execPath, [script, '--project', root, '--done', setupExit(root)], { env: ENV, cwd: root, detached: true, stdio: ['ignore', log, log], windowsHide: true })
   closeSync(log)
   p.on('error', () => { /* no process: it shows as stopped */ })
   p.unref()
@@ -363,7 +382,7 @@ export function setupState(root) {
   const exit = secret(setupExit(root))
   if (!exit && s.pid && isAlive(s.pid)) {
     if (Date.now() - s.at < 10 * 60_000) return { kind, is: 'busy' }
-    try { process.kill(-s.pid) } catch { /* it just finished */ }
+    stopAll(s.pid)
     return { kind, is: 'failed', why: 'It took longer than ten minutes, so I stopped.' }
   }
   if (exit === '0') return { kind, is: 'done' }
@@ -373,29 +392,6 @@ export function setupState(root) {
 }
 export function closeSetup(root) {
   if (setupState(root)?.is !== 'busy') for (const f of [setupFile(root), setupLog(root), setupExit(root)]) rmSync(f, { force: true })
-}
-
-const PASTE = [['pbpaste', []], ['wl-paste', ['-n']], ['xclip', ['-selection', 'clipboard', '-o']]]
-const COPY = [['pbcopy', []], ['wl-copy', []], ['xclip', ['-selection', 'clipboard']]]
-function copied() {
-  for (const [cmd, args] of PASTE) {
-    try { return execFileSync(cmd, args, { env: ENV, encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }) } catch { /* the next one */ }
-  }
-  return ''
-}
-/** Puts text in the clipboard; false when there is no way to. */
-export function copy(text) {
-  for (const [cmd, args] of COPY) {
-    try { execFileSync(cmd, args, { env: ENV, input: text, timeout: 3000, stdio: ['pipe', 'ignore', 'ignore'] }); return true } catch { /* the next one */ }
-  }
-  return false
-}
-/** Opens a page in the person's browser; false where there is none. */
-export function openPage(path) {
-  for (const cmd of ['open', 'xdg-open']) {
-    try { execFileSync(cmd, [path], { env: ENV, timeout: 5000, stdio: 'ignore' }); return true } catch { /* the next one */ }
-  }
-  return false
 }
 
 /** Checks a key with the project's server and keeps it for that address, in a file only the person can read. Says what went wrong, never the key. */
@@ -409,9 +405,12 @@ async function keepKey(place, key) {
   keepSecret(keyPath(HOME, server), key)
   return ''
 }
+const NO_CLIPBOARD = "I can't read what you copied: this computer needs wl-clipboard or xclip for that. Install one (on Ubuntu, sudo apt install wl-clipboard), then press the button again."
 /** The team key the person copied, read from the clipboard here so it never passes through the chat or the panel. */
 export async function useCopiedKey(place) {
-  const key = cleanKey(copied())
+  const text = clipboard()
+  if (text === null) return NO_CLIPBOARD
+  const key = cleanKey(text)
   return key ? keepKey(place, key) : "What you copied doesn't look like a team key. It's one long line of letters and numbers."
 }
 /** "Yes, connect": the person says this is their team's server, so the key an earlier version saved is kept for it. */
@@ -421,7 +420,9 @@ export async function useOldKey(place) {
 }
 /** The Jira API token the person copied, for someone with no Jira connection in Codex. */
 export function useCopiedToken() {
-  const token = cleanKey(copied())
+  const text = clipboard()
+  if (text === null) return NO_CLIPBOARD
+  const token = cleanKey(text)
   if (!token) return "What you copied doesn't look like an API token. It's one long line of letters and numbers."
   keepSecret(JIRA_TOKEN, token)
   return ''

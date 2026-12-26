@@ -5,6 +5,8 @@ import type { Line } from './lib'
 import type { Tool } from './types'
 // @ts-ignore plain Node needs the extension; the types come through all the same
 import { isFolderId, slug } from './lib.ts'
+// @ts-ignore the same
+import { inFolder, lastName } from './system.ts'
 
 /** In the project's folder: how a folder is known to be the right one, and to be there at all. */
 export const FOLDER_MARK = 'pigment.json'
@@ -30,62 +32,49 @@ export function sharedFile(person: string, at: number, tool: Tool | undefined, c
 /** One of Pigment's own files, and not a second copy a sync made beside it, which would count everything twice. */
 export const isSharedFile = (name: string): boolean => /^[a-z0-9-]+-\d{4}-\d{2}\.[0-9a-f]{6}(\.codex)?\.jsonl$/.test(name)
 
-// ── What is run on the computer, the same from both tools ─────────
+// ── Choosing it: the same from both tools, on every system ────────
 
-const PROMPT = "Choose the folder your team shares"
+/** The files of this computer, as the tool reaches them. */
+export type Disk = {
+  home: string
+  isFolder(path: string): Promise<boolean>
+  /** Null when it isn't there. */
+  read(path: string): Promise<string | null>
+  /** Makes the folders it needs; throws when it couldn't write. */
+  write(path: string, text: string): Promise<unknown>
+  /** Whether files may be added to a folder. */
+  canAddTo(folder: string): Promise<boolean>
+}
+export type Found = { id: string; path: string; why?: undefined } | { why: string }
 
-/** The computer's own window to choose a folder. Prints the path, or nothing when it was closed; fails where there is none. */
-export const PICK_FOLDER = ['sh', '-c', `
-if command -v osascript >/dev/null 2>&1; then
-  exec osascript -e 'try' -e 'tell me to activate' -e 'POSIX path of (choose folder with prompt "${PROMPT}")' -e 'on error number -128' -e 'return ""' -e 'end try'
-elif command -v zenity >/dev/null 2>&1; then
-  zenity --file-selection --directory --title='${PROMPT}' 2>/dev/null; [ $? -le 1 ]
-else exit 3; fi`]
+const random = (letters: number) => crypto.randomUUID().replace(/-/g, '').slice(0, letters)
+const about = "Pigment keeps what this project's AI work costs here: a file per person, month and computer. Only numbers, never what was written."
 
-const FIND = `
-random() { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \\n'; }
-at=$1; name=$2; kind=$3
-case "$at" in '~/'*) at="$HOME/\${at#??}" ;; esac
-[ "$at" = / ] || at=\${at%/}
-[ -d "$at" ] || { echo missing; exit 0; }
-if [ "$kind" = new ]; then
-  if [ -f "$at/${FOLDER_MARK}" ]; then name=$(basename "$at")
-  else
-    name="pigment-$name-$(random 2)"
-    mkdir "$at/$name" 2>/dev/null || { echo closed; exit 0; }
-    printf '{ "project": "%s", "about": "Pigment keeps what this project'"'"'s AI work costs here: a file per person, month and computer. Only numbers, never what was written." }\\n' "$name" > "$at/$name/${FOLDER_MARK}" || { echo closed; exit 0; }
-  fi
-fi
-if [ -f "$at/$name/${FOLDER_MARK}" ]; then at="$at/$name"; fi
-[ -f "$at/${FOLDER_MARK}" ] && [ "$(basename "$at")" = "$name" ] || { echo other; exit 0; }
-[ -w "$at" ] || { echo closed; exit 0; }
-umask 077
-kept="$HOME/.pigment/folders/$name.txt"
-mkdir -p "$HOME/.pigment/folders"
-computer=$(sed -n 2p "$kept" 2>/dev/null)
-[ -n "$computer" ] || computer=$(random 3)
-printf '%s\\n%s\\n' "$at" "$computer" > "$kept" || exit 1
-printf 'ok\\n%s\\n%s\\n' "$name" "$at"`
-
-/** Makes the project's folder inside the one chosen, and remembers it on this computer. */
-export const newFolder = (chosen: string, project: string): string[] => ['sh', '-c', FIND, 'sh', chosen.trim(), slug(project), 'new']
-/** Finds the project's folder in the one chosen, or as the one chosen. */
-export const findFolder = (chosen: string, id: string): string[] => ['sh', '-c', FIND, 'sh', chosen.trim(), id, 'find']
-
-/** What came of it: the folder's name and place, or why not, in a sentence. */
-export function folderAnswer(out: string | null, id?: string): { id: string; path: string; why?: undefined } | { why: string } {
-  const [said, name = '', path = ''] = (out ?? '').split('\n')
-  if (said === 'ok' && isFolderId(name) && path) return { id: name, path }
-  if (said === 'missing') return { why: "I can't find that folder on this computer. Nothing changed." }
-  if (said === 'closed') return { why: "I can't write in that folder. Check that you may add files to it, then choose it again." }
-  if (said === 'other') return { why: `I don't see ${id} in that folder. Check that it has finished syncing, or ask whoever set up the project which folder it is.` }
-  return { why: "I couldn't set up that folder just now. Nothing changed; try again in a moment." }
+/**
+ * The project's folder, in the one chosen or as the one chosen, remembered on this computer: found by its name, or
+ * made there for a project that has none (`id` left out). Or why not, in a sentence.
+ */
+export async function connectFolder(disk: Disk, chosen: string, project: string, id?: string): Promise<Found> {
+  const at = chosen.trim().replace(/^~(?=[\\/])/, () => disk.home)
+  if (at === '' || !(await disk.isFolder(at))) return { why: "I can't find that folder on this computer. Nothing changed." }
+  const isMarked = async (path: string) => (await disk.read(inFolder(path, FOLDER_MARK))) !== null
+  const closed = { why: "I can't write in that folder. Check that you may add files to it, then choose it again." }
+  let path = at.replace(/(?<=[^\\/:])[\\/]+$/, ''), name = id ?? ''
+  if (!id && (await isMarked(path))) name = lastName(path)
+  else if (!id) {
+    name = `pigment-${slug(project)}-${random(4)}`
+    path = inFolder(path, name)
+    try { await disk.write(inFolder(path, FOLDER_MARK), JSON.stringify({ project: name, about }) + '\n') } catch { return closed }
+  } else if (await isMarked(inFolder(path, name))) path = inFolder(path, name)
+  if (!isFolderId(name) || lastName(path) !== name || !(await isMarked(path))) {
+    return { why: `I don't see ${id ?? "the project's folder"} in that folder. Check that it has finished syncing, or ask whoever set up the project which folder it is.` }
+  }
+  const kept = folderFile(disk.home, name)!
+  const computer = parseFolder(await disk.read(kept))?.computer ?? random(6)
+  if (!(await disk.canAddTo(path))) return closed
+  try { await disk.write(kept, `${path}\n${computer}\n`) } catch { return { why: "I couldn't set up that folder just now. Nothing changed; try again in a moment." } }
+  return { id: name, path }
 }
 
-/** Adds lines, given as its input, at the end of a file; never where the folder isn't there, as when its drive is off. */
-export const addTo = (folder: SharedFolder, lines: Line[]): { argv: string[]; stdin: string } => ({
-  argv: ['sh', '-c', `[ -f "$1/${FOLDER_MARK}" ] || exit 1
-if [ -s "$1/$2" ] && [ -n "$(tail -c 1 "$1/$2")" ]; then echo >> "$1/$2" || exit 1; fi
-cat >> "$1/$2"`, 'sh', folder.path, sharedFile(lines[0]!.person, lines[0]!.at, lines[0]!.tool, folder.computer)],
-  stdin: lines.map(l => JSON.stringify(l)).join('\n') + '\n',
-})
+/** This computer's own file for lines of one person, month and tool. */
+export const sharedPath = (folder: SharedFolder, lines: Line[]): string => inFolder(folder.path, sharedFile(lines[0]!.person, lines[0]!.at, lines[0]!.tool, folder.computer))

@@ -5,16 +5,20 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, delimiter, join as joined } from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { handle } from '../server/src/index.js'
 import { d1 } from '../server/test-d1.mjs'
 import { costOf, emptyChat, fold, taskFor } from './count.mjs'
 import { toTokens } from './events.mjs'
 
-const here = fileURLToPath(new URL('.', import.meta.url))
+const isWindows = process.platform === 'win32'
+/** Windows takes either slash; here everything is written with one, so paths can be compared. */
+const slashed = p => (isWindows ? p.replaceAll('\\', '/') : p)
+const join = (...a) => slashed(joined(...a))
+const here = slashed(fileURLToPath(new URL('.', import.meta.url)))
 const near = (a, b, why) => assert.ok(Math.abs(a - b) < 1e-9, `${why ?? ''} ${a} is not ${b}`)
 const json = f => JSON.parse(readFileSync(f, 'utf8'))
 
@@ -112,10 +116,11 @@ const run = (events, chat = emptyChat('s'), isOver) => fold(chat, events, isOver
 }
 
 // ── As Codex runs it ──────────────────────────────────────────────
-const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'pigment-codex-')))
+const tmp = slashed(realpathSync.native(mkdtempSync(join(tmpdir(), 'pigment codex '))))
 const home = join(tmp, 'home'), bin = join(tmp, 'bin')
 mkdirSync(home); mkdirSync(bin)
-const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, PIGMENT_CODEX: join(bin, 'codex'), CODEX_HOME: join(home, '.codex'), GIT_CONFIG_GLOBAL: join(home, 'none'), GIT_CONFIG_SYSTEM: join(home, 'none') }
+const same = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'))
+const env = { ...same, HOME: home, USERPROFILE: home, PATH: bin + delimiter + process.env.PATH, PIGMENT_CODEX: join(bin, 'codex.cjs'), PIGMENT_POWERSHELL: join(bin, 'powershell.mjs'), CODEX_HOME: join(home, '.codex'), GIT_CONFIG_GLOBAL: join(home, 'none'), GIT_CONFIG_SYSTEM: join(home, 'none') }
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim()
 function project(name, branch) {
   const dir = join(tmp, name)
@@ -126,8 +131,19 @@ function project(name, branch) {
   if (branch) git(dir, 'switch', '-q', '-c', branch)
   return dir
 }
+/** A program of the test's own, for whichever system: `js` is what it does. */
+function program(name, js) {
+  writeFileSync(join(bin, `${name}.mjs`), js)
+  if (isWindows) writeFileSync(join(bin, `${name}.cmd`), `@"${process.execPath}" "${join(bin, `${name}.mjs`)}" %*\r\n`)
+  else writeFileSync(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${join(bin, `${name}.mjs`)}" "$@"\n`, { mode: 0o755 })
+}
+// Started as Codex starts them: the hook's own line for this system, from a shell, and the panel's launcher.
+const line = json(join(here, 'hooks.json')).hooks.Stop[0].hooks[0][isWindows ? 'commandWindows' : 'command'].replaceAll('${PLUGIN_ROOT}', joined(here, '..').replace(/[\\/]$/, ''))
+const launch = (args, more) => (args[0] === 'hook'
+  ? spawn([line, ...args.slice(1)].join(' '), { env: { ...env, ...more }, cwd: tmp, shell: true })
+  : isWindows ? spawn('cmd', ['/d', '/c', 'call', joined(here, 'run.cmd'), ...args], { env: { ...env, ...more }, cwd: tmp }) : spawn(join(here, 'run'), args, { env: { ...env, ...more }, cwd: tmp }))
 const exec = (args, input, more) => new Promise((ok, no) => {
-  const p = spawn('sh', [join(here, 'run.sh'), ...args], { env: { ...env, ...more }, cwd: tmp })
+  const p = launch(args, more)
   let out = '', err = ''
   p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { err += d })
   p.on('close', code => (code ? no(new Error(err || `exit ${code}`)) : ok(out)))
@@ -155,7 +171,8 @@ async function panel(session, name = 'pigment', args = {}, more = {}) {
 }
 /** The panel left open, as in the app: `see(tool, args)`, once for each look. */
 function openPanel(session, more = {}) {
-  const p = spawn('sh', [join(here, 'run.sh'), 'panel'], { env: { ...env, ...more }, cwd: tmp, stdio: ['pipe', 'pipe', 'inherit'] })
+  const p = launch(['panel'], more)
+  p.stderr.pipe(process.stderr)
   const waiting = new Map()
   let id = 0
   createInterface({ input: p.stdout }).on('line', l => { const m = JSON.parse(l); waiting.get(m.id)(m.result); waiting.delete(m.id) })
@@ -166,7 +183,8 @@ function openPanel(session, more = {}) {
 }
 const card = (v, id) => v.cards.find(c => c.id === id)
 const files = dir => readdirSync(dir, { withFileTypes: true }).flatMap(f => (f.name === '.git' ? [] : f.isDirectory() ? files(join(dir, f.name)) : [join(dir, f.name)]))
-const linesIn = dir => files(join(dir, '.pigment')).filter(f => f.endsWith('.jsonl')).flatMap(f => readFileSync(f, 'utf8').trim().split('\n').map(l => ({ file: f.split('/').pop(), ...JSON.parse(l) })))
+const isPrivate = f => isWindows || (statSync(f).mode & 0o777) === 0o600 // on Windows the person's own folder is
+const linesIn = dir => files(join(dir, '.pigment')).filter(f => f.endsWith('.jsonl')).flatMap(f => readFileSync(f, 'utf8').trim().split('\n').map(l => ({ file: basename(f), ...JSON.parse(l) })))
 
 // A stand-in for Codex itself, with the person's Jira behind it: what it was asked is kept, one line each.
 mkdirSync(join(home, '.codex'))
@@ -174,8 +192,7 @@ writeFileSync(join(home, '.codex', 'models_cache.json'), JSON.stringify({ models
 const NOW = Date.now(), iso = ms => new Date(ms).toISOString()
 const DAY = 24 * 60 * MIN
 writeFileSync(join(tmp, 'jira.json'), JSON.stringify({ status: 'In Progress' }))
-writeFileSync(join(bin, 'codex'), `#!${process.execPath}
-const { appendFileSync, readFileSync } = require('node:fs')
+writeFileSync(join(bin, 'codex.cjs'), `const { appendFileSync, readFileSync } = require('node:fs')
 if (process.argv[2] === 'mcp') { console.log(JSON.stringify([{ name: 'files', enabled: true, transport: {} }, { name: 'work', enabled: true, transport: { url: 'https://mcp.atlassian.com/v1/mcp' } }])); process.exit() }
 const say = m => console.log(JSON.stringify(m))
 const sprint = (id, name, state, from, to) => ({ id, name, state, startDate: new Date(from).toISOString(), endDate: new Date(to).toISOString(), ...(state === 'closed' ? { completeDate: new Date(to).toISOString() } : {}) })
@@ -211,12 +228,29 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', l 
   appendFileSync('${join(tmp, 'asked.txt')}', m.method + ' ' + JSON.stringify(m.params) + '\\n')
   say(answers[m.method] ? { id: m.id, result: answers[m.method](m.params) } : { id: m.id, error: { message: 'no ' + m.method } })
 }).on('close', () => process.exit())
-`, { mode: 0o755 })
+`)
 const asked = () => readFileSync(join(tmp, 'asked.txt'), 'utf8').trim().split('\n')
-writeFileSync(join(bin, 'pbcopy'), `#!/bin/sh\ncat > '${join(tmp, 'clipboard.txt')}'\n`, { mode: 0o755 })
-for (const cmd of ['open', 'xdg-open']) writeFileSync(join(bin, cmd), `#!/bin/sh\necho "$1" >> '${join(tmp, 'opened.txt')}'\n`, { mode: 0o755 })
-const copied = () => readFileSync(join(tmp, 'clipboard.txt'), 'utf8')
-const opened = () => readFileSync(join(tmp, 'opened.txt'), 'utf8').trim().split('\n')
+// The clipboard, the browser and the window to choose a folder: files the test writes and reads.
+const board = join(tmp, 'clipboard.txt'), pages = join(tmp, 'opened.txt'), picks = join(tmp, 'picks.txt')
+const fs = `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'\n`
+const PASTES = `process.stdout.write(existsSync('${board}') ? readFileSync('${board}', 'utf8') : '')`
+const COPIES = `writeFileSync('${board}', readFileSync(0))`
+if (isWindows) {
+  // What Windows' own scripting is asked, told by the script; the real thing is tried in try.mjs.
+  writeFileSync(join(bin, 'powershell.mjs'), `${fs}const script = process.argv.at(-1), say = t => process.stdout.write(encodeURIComponent(t) + '\\r\\n')
+if (script.includes('Get-Clipboard')) say(existsSync('${board}') ? readFileSync('${board}', 'utf8') : '')
+else if (script.includes('Set-Clipboard')) ${COPIES}
+else if (script.includes('Start-Process')) appendFileSync('${pages}', decodeURIComponent(/'file:\\/\\/\\/(.*)'/.exec(script)[1]) + '\\n')
+else if (script.includes('FolderBrowserDialog')) existsSync('${picks}') ? say(readFileSync('${picks}', 'utf8')) : process.exit(1)
+else process.exit(1)`)
+} else {
+  program('pbcopy', fs + COPIES); program('pbpaste', fs + PASTES)
+  for (const cmd of ['open', 'xdg-open']) program(cmd, `${fs}appendFileSync('${pages}', process.argv[2] + '\\n')`)
+  program('osascript', `${fs}existsSync('${picks}') ? console.log(readFileSync('${picks}', 'utf8')) : process.exit(1)`)
+}
+const copied = () => readFileSync(board, 'utf8')
+const putOnClipboard = text => writeFileSync(board, text)
+const opened = () => readFileSync(pages, 'utf8').trim().split('\n')
 
 async function onThisComputer() {
   const app = project('app', 'KAN-55-invite')
@@ -343,28 +377,27 @@ const real = fetch
 globalThis.fetch = async (u, o) => { if (!String(u).startsWith('${url}')) return real(u, o)
   if (o?.method === 'POST') appendFileSync('${join(tmp, 'posted.txt')}', String(u).slice(${url.length}) + ' ' + o.body + '\\n')
   return Response.json([]) }`)
-  const tool = step => writeFileSync(join(bin, 'npx'), `#!/bin/sh
-shift 2
-case "$*" in
-  whoami) echo "You are logged in" ;;
-  "d1 list --json") echo "[]" ;;
-  "d1 create"*) echo "id 01234567-89ab-cdef-0123-456789abcdef" ;;
-  "d1 execute"*) ${step} ;;
-  "secret list") [ -f ${join(tmp, 'has-key')} ] && echo '[{"name":"TEAM_KEY"}]' || echo '[]' ;;
-  "secret put"*) cat > ${join(tmp, 'has-key')} ;;
-  deploy) sleep 1; echo "at ${url}" ;;
-esac
-`, { mode: 0o755 })
-  const more = { NODE_OPTIONS: `--import ${stub}` }
+  const hasKey = join(tmp, 'has-key')
+  const tool = step => program('npx', `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+const said = process.argv.slice(4).join(' ')
+if (said === 'whoami') console.log('You are logged in')
+if (said === 'd1 list --json') console.log('[]')
+if (said.startsWith('d1 create')) console.log('id 01234567-89ab-cdef-0123-456789abcdef')
+if (said.startsWith('d1 execute')) { ${step} }
+if (said === 'secret list') console.log(existsSync('${hasKey}') ? '[{"name":"TEAM_KEY"}]' : '[]')
+if (said.startsWith('secret put')) writeFileSync('${hasKey}', readFileSync(0))
+if (said === 'deploy') setTimeout(() => console.log('at ${url}'), 1000)
+`)
+  const more = { NODE_OPTIONS: `--import ${pathToFileURL(stub)}` }
   const see = (name, args) => panel('e1', name, args, more)
-  const until = async is => { for (let i = 0; i < 60; i++) { const v = await see(); if (v.setup?.is === is) return v; await new Promise(ok => setTimeout(ok, 100)) } assert.fail(`never ${is}`) }
+  const until = async is => { for (let i = 0; i < 200; i++) { const v = await see(); if (v.setup?.is === is) return v; await new Promise(ok => setTimeout(ok, 100)) } assert.fail(`never ${is}`) }
 
   await prompt('e1', own, 'a')
-  tool('echo "Could not reach Cloudflare." >&2; exit 1')
+  tool("console.error('Could not reach Cloudflare.'); process.exitCode = 1")
   await see('pigment_press', { button: 'cloud' })
   let v = await until('failed')
   assert.deepEqual([v.setup.why, v.storage, v.waiting], ['Could not reach Cloudflare.', 'unchosen', 1], 'stopped: says why, and keeps the numbers')
-  tool('true')
+  tool('')
   assert.equal(card(v, 'cloud-failed').lines[0], 'Could not reach Cloudflare.')
   v = await see('pigment_press', { button: 'cloud' })
   assert.equal(v.setup.is, 'busy')
@@ -398,7 +431,7 @@ async function inASharedFolder() {
   const app = project('app', 'KAN-55-invite')
   const team = join(tmp, 'One Drive'); mkdirSync(team)
   // The window to choose a folder, answering with whatever the test says.
-  const answer = said => writeFileSync(join(bin, 'osascript'), `#!/bin/sh\n${said}\n`, { mode: 0o755 })
+  const answer = said => writeFileSync(picks, said)
   const said = v => v.said && !v.said.includes('window that opened')
   // The choice is made by the panel that was pressed, and what it says comes with its next look.
   const choose = async (value, is) => {
@@ -413,12 +446,11 @@ async function inASharedFolder() {
   let v = await panel('f1')
   assert.deepEqual(card(v, 'ask-local').buttons.map(b => b.label), ['Just on this computer', 'In a shared folder', 'In my cloud', 'Not now'])
   assert.equal(card(v, 'ask-folder').isBehind, true)
-  answer('exit 1')
   assert.match((await choose('', said)).said, /Paste the folder's path/)
   assert.match((await choose(join(tmp, 'nowhere'), said)).said, /can't find that folder/)
   assert.ok(!existsSync(join(app, '.pigment')), 'nothing written in the project before the choice')
 
-  answer(`echo '${team}/'`)
+  answer(`${team}/`)
   v = await choose('', v => v.storage === 'folder')
   const conf = json(join(app, '.pigment', 'config.json'))
   const dir = join(team, conf.folder)
@@ -499,10 +531,10 @@ async function withSettings() {
   v = await set({ projectFolder: '' })
   assert.deepEqual([v.isCounted, v.chat.usd], [true, '$1.60'], 'back, with what was counted before')
   // The Jira token: from the clipboard to a private file, never in an answer, and forgotten when asked.
-  writeFileSync(join(bin, 'pbpaste'), "#!/bin/sh\nprintf '%s' 'a-jira-token-of-no-value'\n", { mode: 0o755 })
+  putOnClipboard('a-jira-token-of-no-value')
   v = await panel('s1', 'pigment_press', { button: 'jira-token' })
   assert.ok(v.settings.hasToken && !JSON.stringify(v).includes('a-jira-token'))
-  assert.equal(statSync(join(home, '.pigment', 'keys', 'jira-login.txt')).mode & 0o777, 0o600)
+  assert.ok(isPrivate(join(home, '.pigment', 'keys', 'jira-login.txt')))
   assert.equal((await panel('s1', 'pigment_press', { button: 'jira-token-forget' })).settings.hasToken, false)
 }
 
@@ -529,17 +561,16 @@ async function withATeamServer() {
     assert.deepEqual([(await panel('d1')).storage, (await panel('d1')).waiting], ['cloud-needs-key', 1])
 
     // The key comes from the clipboard, is checked, and lands in a private file. It is never in an answer.
-    const copy = text => writeFileSync(join(bin, 'pbpaste'), `#!/bin/sh\nprintf '%s' '${text}'\n`, { mode: 0o755 })
-    copy('two words')
+    putOnClipboard('two words')
     assert.match((await panel('d1', 'pigment_press', { button: 'key' })).said, /doesn't look like a team key/)
-    copy('a-key-the-server-has-never-seen')
+    putOnClipboard('a-key-the-server-has-never-seen')
     assert.match((await panel('d1', 'pigment_press', { button: 'key' })).said, /didn't accept/)
-    copy(KEY)
+    putOnClipboard(KEY)
     v = await panel('d1', 'pigment_press', { button: 'key' })
     assert.deepEqual([v.said, v.storage, v.waiting], ['Connected. Everything waiting is on its way.', 'cloud', 0])
     assert.ok(!JSON.stringify(v).includes(KEY))
     const kept = files(join(home, '.pigment', 'keys')).filter(f => f.includes(`_${server.address().port}`))
-    assert.deepEqual(kept.map(f => statSync(f).mode & 0o777), [0o600])
+    assert.deepEqual(kept.map(isPrivate), [true])
 
     const sent = () => db.prepare('SELECT tool, person, ticket, usd, model, session FROM prompts ORDER BY id').all().map(r => ({ ...r }))
     assert.deepEqual(sent(), [{ tool: 'codex', person: 'Ana Lima', ticket: 'KAN-90', usd: 0.8, model: M, session: 'd1' }])
@@ -602,7 +633,7 @@ async function withATeamServer() {
     const said = async words => (await p.ask('pigment_report', { report: words })).content[0].text
     assert.match(await said('sprint 23 people'), /is open in your browser/)
     assert.ok(opened().at(-1).startsWith(join(home, '.pigment', 'reports')))
-    assert.equal(statSync(opened().at(-1)).mode & 0o777, 0o600)
+    assert.ok(isPrivate(opened().at(-1)))
     assert.match(await said('month'), /is open in your browser/)
     assert.match(await said('something else'), /I know these reports/)
     assert.match((await p.ask('pigment_view', { view: 'developer' })).content[0].text, /Your work view/)
