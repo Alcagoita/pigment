@@ -1483,7 +1483,7 @@ test('on Windows: the key and a report are kept without a shell, and the page op
   expect(kept('reports/app-sprint-23-people.html')).toMatch(/"name":"Ana"/)
   expect(ran.some(a => a[0] === 'sh')).toBe(false)
   expect(ran.at(-1)![0]).toBe('powershell.exe')
-  expect(ran.at(-1)!.at(-1)).toContain("Start-Process 'file:///C:/Users/t/.pigment/reports/app-sprint-23-people.html'")
+  expect(ran.at(-1)!.at(-1)).toContain("Invoke-Item -LiteralPath ([Uri]::UnescapeDataString('C%3A%5CUsers%5Ct%2F.pigment%2Freports%2Fapp-sprint-23-people.html'))")
   await ui.unmount()
 })
 

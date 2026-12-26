@@ -8,7 +8,7 @@ import { dirname, join, sep } from 'node:path'
 import { connectFolder, folderFile, isSharedFile, parseFolder, sharedFile, sharedPath } from './folder.ts'
 import { deliver, fileFor, fromLines, isInside, keyPath, linesByFile, oldKeyPath, parseConfig, parseLines, statusFor, teamPost, toLine, withLines } from './lib.ts'
 import { monthSpan } from './report.ts'
-import { appendTo, canAddTo, chosenFrom, fileUrl, inFolder, lastName } from './system.ts'
+import { appendTo, canAddTo, chosenFrom, inFolder, lastName, openPage } from './system.ts'
 
 const isWindows = process.platform === 'win32'
 
@@ -142,7 +142,7 @@ assert.equal(keyPath(undefined, 'https://pigment-brush.x.workers.dev'), null)
   assert.deepEqual(['C:\\Team', 'C:\\', 'C:/Team/', '/team', '/'].map(f => inFolder(f, 'x')), ['C:\\Team\\x', 'C:\\x', 'C:/Team/x', '/team/x', '/x'])
   assert.ok(isInside('C:/Work/App', 'c:\\work\\') && isInside('C:\\Work\\App', 'C:/Work/App') && !isInside('C:/Workshop', 'C:\\Work'))
   assert.ok(isInside('/w/App', '/w') && !isInside('/w/App', '/w/app'))
-  assert.equal(fileUrl("C:\\Users\\Ana O'Neill\\#1 é.html"), 'file:///C:/Users/Ana%20O%27Neill/%231%20%C3%A9.html')
+  assert.ok(openPage("C:\\Ana O'Neill\\é $x.html", true).at(-1).endsWith("('C%3A%5CAna%20O%27Neill%5C%C3%A9%20%24x.html'))"), 'nothing in a name can end the text or run')
   assert.equal(chosenFrom('C%3A%5CEquipa%20%C3%A9\r\n', true), 'C:\\Equipa é')
   assert.equal(chosenFrom('/Volumes/Team/\n', false), '/Volumes/Team/')
 }

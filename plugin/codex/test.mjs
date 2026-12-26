@@ -240,7 +240,7 @@ if (isWindows) {
   writeFileSync(join(bin, 'powershell.mjs'), `${fs}const script = process.argv.at(-1), say = t => process.stdout.write(encodeURIComponent(t) + '\\r\\n')
 if (script.includes('Get-Clipboard')) say(existsSync('${board}') ? readFileSync('${board}', 'utf8') : '')
 else if (script.includes('Set-Clipboard')) ${COPIES}
-else if (script.includes('Start-Process')) appendFileSync('${pages}', decodeURIComponent(/'file:\\/\\/\\/(.*)'/.exec(script)[1]) + '\\n')
+else if (script.includes('Invoke-Item')) appendFileSync('${pages}', decodeURIComponent(/'(\\S+)'\\)/.exec(script)[1]).replaceAll('\\\\', '/') + '\\n')
 else if (script.includes('FolderBrowserDialog')) existsSync('${picks}') ? say(readFileSync('${picks}', 'utf8')) : process.exit(1)
 else process.exit(1)`)
 } else {
@@ -671,4 +671,4 @@ try {
   // Not one word of a prompt or an answer, anywhere.
   for (const f of files(tmp)) assert.ok(!readFileSync(f, 'utf8').includes(SECRET), f)
   assert.ok(!files(tmp).some(f => /\.(tmp|lock)$/.test(f)))
-} finally { rmSync(tmp, { recursive: true, force: true }) }
+} finally { rmSync(tmp, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 }) } // Windows waits for the last program to leave

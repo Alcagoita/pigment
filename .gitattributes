@@ -1,4 +1,3 @@
-# cmd.exe needs its own line endings, whatever the computer it was cloned on; sh needs the other kind.
+# The same line endings on every system: the launchers and the tests depend on them. cmd.exe needs its own kind.
+* text=auto eol=lf
 *.cmd -text
-plugin/codex/run text eol=lf
-*.sh text eol=lf

@@ -25,6 +25,8 @@ export function isWithin(path: string, folder: string): boolean {
 export const powershell = (script: string): string[] => ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script]
 /** Stops at the first thing that goes wrong, and says so by its exit. */
 const STRICT = `$ErrorActionPreference = 'Stop'; `
+/** Any path inside a script of Windows' own, whatever letters it has. */
+const literal = (path: string) => `[Uri]::UnescapeDataString('${encodeURIComponent(path).replace(/'/g, '%27')}')`
 export const unescaped = (out: string): string => { try { return decodeURIComponent(out.trim()) } catch { return '' } }
 
 const PROMPT = 'Choose the folder your team shares'
@@ -47,15 +49,8 @@ export const chosenFrom = (out: string, isWindows: boolean): string => (isWindow
 
 /** Opens a page of this computer in the person's browser. */
 export const openPage = (path: string, isWindows: boolean): string[] => (isWindows
-  ? powershell(`${STRICT}Start-Process '${fileUrl(path)}'`)
+  ? powershell(`${STRICT}Invoke-Item -LiteralPath (${literal(path)})`)
   : ['sh', '-c', 'if command -v open >/dev/null 2>&1; then open "$1"; elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$1"; else exit 1; fi', 'sh', path])
-
-/** A Windows path as an address, with nothing left in it that a quoted text could end at. */
-export const fileUrl = (path: string): string =>
-  (path.startsWith('\\\\') ? 'file:' : 'file:///') + encodeURI(path.replace(/\\/g, '/')).replace(/[#?']/g, c => '%' + c.charCodeAt(0).toString(16))
-
-/** Any path inside a script of Windows' own, whatever letters it has. */
-const literal = (path: string) => `[Uri]::UnescapeDataString('${encodeURIComponent(path).replace(/'/g, '%27')}')`
 
 /** Adds what it is given at the end of a file, on a line of its own; fails where `mark` isn't there, as when the folder's drive is off. */
 export const appendTo = (path: string, mark: string, isWindows: boolean): string[] => (isWindows
