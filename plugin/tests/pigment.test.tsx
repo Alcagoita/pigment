@@ -52,7 +52,7 @@ function engine(on: TestOn, branch: string | { name: string }, cost: { usd: numb
   const env: Record<string, string> = opts.isWindows ? { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\t', HOME: '/c/other' } : { HOME: '/home/t' }
   on('env.get', (_, e) => ({ value: env[(e as unknown as { name: string }).name] }))
   // The pretend disk's names have / on every system: on Windows the engine asks for D:\work\app.
-  const at = (e: unknown) => (e as { path: string }).path.replaceAll('\\', '/').replace(/^[A-Z]:(?=\/(work|home)\b)/i, '')
+  const at = (e: unknown) => (e as { path: string }).path.replaceAll('\\', '/').replace(/^[A-Z]:(?=\/(work|home|drive)\b)/i, '')
   on('fs.stat', (_, e) => {
     const p = at(e).replace(/\/$/, '')
     const isDir = [...files.keys()].some(k => k.startsWith(p + '/'))
