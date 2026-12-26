@@ -185,7 +185,9 @@ async function cardsFor(place, chat, { to, role, waiting, summary }) {
   const card = (id, title, lines, buttons = [], more = {}) => cards.push({ id, title, lines: some(lines), buttons, ...more })
   const later = button('Not now', 'card-later')
 
-  if (setup && setup.kind !== 'update') {
+  // A server someone else had already set up: its key isn't here yet, so the card that asks for it comes instead.
+  const isJoined = setup?.is === 'done' && to.status === 'cloud-needs-key'
+  if (setup && setup.kind !== 'update' && !isJoined) {
     if (setup.is === 'busy') card('cloud-busy', 'Setting up your team server…', ["If a browser window opened, log in to Cloudflare there, or create a free account. I'll carry on by myself; it takes a minute or two."])
     else if (setup.is === 'failed') card('cloud-failed', "I couldn't finish setting up the server", [setup.why, 'Nothing is lost: I keep counting here. Trying again carries on from where it stopped.'], [button('Try again', 'cloud', main), button('Back', 'cloud-close')])
     else {

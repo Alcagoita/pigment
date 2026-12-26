@@ -102,6 +102,7 @@ async function press(session, { button, value, settings }) {
   const { root } = place
   const connected = async why => {
     if (why) return why
+    closeSetup(root)
     await send(place)
     forgetSprint(place)
     return 'Connected. Everything waiting is on its way.'

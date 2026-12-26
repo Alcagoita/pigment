@@ -131,7 +131,7 @@ Whoever sets up the project does this once.
 4. Nothing to do for the key on this computer: Pigment finds the one the setup saved and connects by itself. For the sprint list, nothing either if Claude Code has the Atlassian connector signed in; otherwise add the Jira site, project key, email and API token in `/config` under Pigment.
 5. Share the team key with each developer privately: **Copy the team key** in the sprint view copies it without showing it, for a password manager or a direct message. Never the repository or a public channel.
 
-**Updating the team server.** When a Pigment release adds something to the server (0.20.0 counts by day, which the reports need; 0.22.0 keeps the In Testing part of each task), press **Update the server** in Pigment's panel (it shows when a report finds the server out of date), or run the setup line again from an up-to-date clone: `plugin/server/setup.sh --project /path/to/your/project`. It finds the database and the saved team key, keeps both, and deploys the new server. Until then, the reports say the server needs an update.
+**Updating the team server.** When a Pigment release adds something to the server (0.20.0 counts by day, which the reports need; 0.22.0 keeps the In Testing part of each task), press **Update the server** in Pigment's panel (it shows when a report finds the server out of date), or run the setup line again from an up-to-date clone: `plugin/server/setup.sh --project /path/to/your/project`. It keeps the database and the team key the server has, from whichever computer it runs, and deploys the new server. Until then, the reports say the server needs an update.
 
 ## Developer setup (joining a team)
 

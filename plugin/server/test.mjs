@@ -1,7 +1,11 @@
 // Run: node plugin/server/test.mjs — the handler against an in-memory SQLite (node:sqlite) standing in for D1.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { fileURLToPath } from 'node:url'
 import { handle } from './src/index.js'
 import { d1 } from './test-d1.mjs'
 
@@ -95,4 +99,48 @@ assert.deepEqual(toolsOf(oldDb), [['claude-code', 9], ['codex', 1]])
 const cols = db.prepare("SELECT name FROM pragma_table_info('prompts')").all().map(r => r.name)
 assert.ok(!cols.includes('label') && !cols.includes('text'), 'no prompt text is stored')
 assert.equal((await handle(req('POST', '/v1/prompt', { person: 'x' }), env, T0)).status, 400)
+
+// ── setup.sh, with a stand-in for Cloudflare's tool ───────────────
+{
+  const tmp = mkdtempSync(join(tmpdir(), 'pigment-setup-'))
+  try {
+    const bin = join(tmp, 'bin'), secret = join(tmp, 'secret')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'npx'), `#!/bin/sh
+shift 2
+case "$*" in
+  whoami) echo "You are logged in" ;;
+  "d1 list --json") echo '[{"name":"pigment-app","uuid":"01234567-89ab-cdef-0123-456789abcdef"}]' ;;
+  "secret list") [ -f '${tmp}/no-answer' ] && exit 1; [ -f '${secret}' ] && echo '[{"name":"TEAM_KEY"}]' || echo '[]' ;;
+  "secret put"*) cat > '${secret}' ;;
+  deploy) echo "at https://pigment-app.team.workers.dev" ;;
+esac
+`, { mode: 0o755 })
+    const setup = name => {
+      const home = join(tmp, name), app = join(home, 'app')
+      mkdirSync(app, { recursive: true })
+      const r = spawnSync('bash', [fileURLToPath(new URL('./setup.sh', import.meta.url)), '--project', app], { env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' })
+      const file = join(home, '.pigment/keys/pigment-app.team.workers.dev.txt')
+      return { code: r.status, out: r.stdout + r.stderr, key: existsSync(file) ? readFileSync(file, 'utf8') : null }
+    }
+    // Cloudflare not answering about the key: nothing is put, and it says so.
+    writeFileSync(join(tmp, 'no-answer'), '')
+    assert.equal(setup('ana').code, 1)
+    assert.ok(!existsSync(secret))
+    rmSync(join(tmp, 'no-answer'))
+    // A new server gets a key, kept on this computer and never printed.
+    const first = setup('ana')
+    assert.equal(first.code, 0, first.out)
+    assert.ok(first.key.length > 30 && first.key === readFileSync(secret, 'utf8') && !first.out.includes(first.key))
+    // An update keeps it: from the same computer, from one with no key, and from one with an old one.
+    assert.equal(setup('ana').key, first.key)
+    const other = setup('rui')
+    assert.deepEqual([other.code, other.key], [0, null])
+    assert.match(other.out, /its team key isn't on this computer/)
+    mkdirSync(join(tmp, 'eva/.pigment/keys'), { recursive: true })
+    writeFileSync(join(tmp, 'eva/.pigment/keys/pigment-app.txt'), 'an-old-key')
+    assert.equal(setup('eva').code, 0)
+    assert.equal(readFileSync(secret, 'utf8'), first.key, 'the team stays connected')
+  } finally { rmSync(tmp, { recursive: true, force: true }) }
+}
 console.log('server tests passed')

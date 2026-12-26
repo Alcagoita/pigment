@@ -350,6 +350,8 @@ case "$*" in
   "d1 list --json") echo "[]" ;;
   "d1 create"*) echo "id 01234567-89ab-cdef-0123-456789abcdef" ;;
   "d1 execute"*) ${step} ;;
+  "secret list") [ -f ${join(tmp, 'has-key')} ] && echo '[{"name":"TEAM_KEY"}]' || echo '[]' ;;
+  "secret put"*) cat > ${join(tmp, 'has-key')} ;;
   deploy) sleep 1; echo "at ${url}" ;;
 esac
 `, { mode: 0o755 })
@@ -385,6 +387,7 @@ esac
   assert.deepEqual([card(v, 'server-done').title, card(v, 'cloud-done')], ['Your team server is up to date', undefined])
   assert.deepEqual((await see('pigment_press', { button: 'server-done' })).cards, [])
   assert.equal(readFileSync(join(home, '.pigment', 'keys', 'pigment-cloudy.example.workers.dev.txt'), 'utf8'), key)
+  assert.equal(readFileSync(join(tmp, 'has-key'), 'utf8'), key)
   // The offer of Pigment is in the project, for both tools.
   assert.equal(json(join(own, '.claude', 'settings.json')).enabledPlugins['pigment@pigment'], true)
   assert.equal(json(join(own, '.agents', 'plugins', 'marketplace.json')).plugins[0].name, 'pigment')

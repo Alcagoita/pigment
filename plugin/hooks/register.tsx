@@ -255,7 +255,7 @@ async function setupCloud($: EngineInterface, c: Ctx) {
   if (why !== null) return update($, work, (x): Work => ({ ...x, storageCard: 'cloud-failed', setupError: why }))
   await loadConfig($, c)
   const left = await flush($, c)
-  await update($, work, (x): Work => ({ ...x, storage: c.status, waiting: left, storageCard: 'cloud-done', setupError: undefined, serverUrl: c.server || undefined }))
+  await update($, work, (x): Work => ({ ...x, storage: c.status, waiting: left, storageCard: c.status === 'cloud' ? 'cloud-done' : 'ask', setupError: undefined, serverUrl: c.server || undefined }))
   void checkTeam($, c, true).catch(quietly)
   if (c.role === 'manager') void refreshSprint($, c).catch(quietly)
 }
