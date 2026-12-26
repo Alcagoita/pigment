@@ -43,7 +43,7 @@ export const pickFolder = (isWindows: boolean): string[] => (isWindows
 if command -v osascript >/dev/null 2>&1; then
   exec osascript -e 'try' -e 'tell me to activate' -e 'POSIX path of (choose folder with prompt "${PROMPT}")' -e 'on error number -128' -e 'return ""' -e 'end try'
 elif command -v zenity >/dev/null 2>&1; then
-  zenity --file-selection --directory --title='${PROMPT}' 2>/dev/null; [ $? -le 1 ]
+  zenity --file-selection --directory --filename="$HOME/" --title='${PROMPT}' 2>/dev/null; [ $? -le 1 ]
 elif command -v kdialog >/dev/null 2>&1; then
   kdialog --title '${PROMPT}' --getexistingdirectory "$HOME" 2>/dev/null; [ $? -le 1 ]
 else exit 3; fi`])

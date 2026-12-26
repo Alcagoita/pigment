@@ -15,7 +15,7 @@ const isWindows = process.platform === 'win32'
 const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'pigment try ')))
 // Before Pigment's own files are loaded: they ask where the home is once.
 const home = join(tmp, 'Ana Lima')
-mkdirSync(join(home, '.codex'), { recursive: true })
+for (const dir of ['.codex', 'Desktop', 'Documents']) mkdirSync(join(home, dir), { recursive: true })
 Object.assign(process.env, { HOME: home, USERPROFILE: home, CODEX_HOME: join(home, '.codex'), GIT_CONFIG_GLOBAL: join(home, 'none') })
 const { askFolder, clipboard, codexCommand, copy, openInBrowser } = await import('./system.mjs')
 
@@ -79,8 +79,11 @@ async function inCodex() {
   assert.ok(thread, said)
   assert.equal(git('branch', '--show-current'), 'KAN-2-next', `the command ran: ${JSON.stringify(asked.at(-1)).slice(-1500)}`)
   const kept = join(home, '.pigment', 'codex', 'chats', `${thread}.json`)
-  for (let i = 0; i < 100 && !existsSync(kept); i++) await new Promise(ok => setTimeout(ok, 100))
+  // The hooks that don't hold the chat up may still be at work when it ends.
+  const task = () => { try { return JSON.parse(readFileSync(kept, 'utf8')).ticket } catch { return undefined } }
+  for (let i = 0; i < 150 && task() !== 'KAN-2'; i++) await new Promise(ok => setTimeout(ok, 100))
   assert.ok(existsSync(kept), `the hooks wrote nothing. Codex said:\n${said}\n${files(join(home, '.pigment')).join('\n')}`)
+  assert.equal(task(), 'KAN-2', 'the task follows the branch')
   console.log('hooks: counted by Codex itself')
 
   const a = appServer()
@@ -116,19 +119,27 @@ async function onTheDesk() {
 
   // Someone presses the window's own OK; where it starts is the system's choice.
   const press = isWindows
-    ? ['powershell.exe', ['-NoProfile', '-Command', "$w = New-Object -ComObject WScript.Shell; foreach ($i in 1..60) { if ($w.AppActivate('Browse For Folder')) { Start-Sleep -Milliseconds 500; $w.SendKeys('{ENTER}'); exit 0 }; Start-Sleep -Milliseconds 500 }; Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle; exit 1"]]
+    ? ['powershell.exe', ['-NoProfile', '-Command', `Add-Type -Namespace Win -Name Api -MemberDefinition '
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string kind, string title);
+[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr button, IntPtr none);'
+foreach ($i in 1..80) {
+  $w = [Win.Api]::FindWindow('#32770', 'Browse For Folder')
+  if ($w -ne [IntPtr]::Zero) { Start-Sleep 2; [void][Win.Api]::PostMessage($w, 0x111, [IntPtr]1, [IntPtr]::Zero); exit 0 }
+  Start-Sleep -Milliseconds 500
+}
+exit 1`]]
     : ['sh', ['-c', `find() { xdotool search --onlyvisible --name "Choose the folder" 2>/dev/null | tail -1; }
 for i in $(seq 40); do [ -n "$(find)" ] && break; sleep 0.5; done
-[ -n "$(find)" ] || exit 1
-for key in Return alt+s alt+o ctrl+Return; do
-  id=$(find); [ -n "$id" ] || exit 0
-  xdotool windowactivate --sync "$id"; sleep 1; import -window root "$RUNNER_TEMP/window-$key.png"; xdotool key "$key"; sleep 2
-done
-[ -z "$(find)" ] || { xdotool search --onlyvisible --name . | while read w; do xdotool getwindowname "$w"; done; exit 2; }`]]
+id=$(find); [ -n "$id" ] || exit 1
+xdotool windowactivate --sync "$id"; sleep 1
+import -window root "\${RUNNER_TEMP:-/tmp}/window.png"
+eval "$(xdotool getwindowgeometry --shell "$id")" # OK is in the corner at the bottom right
+xdotool mousemove --window "$id" $((WIDTH - 40)) $((HEIGHT - 32)) click 1; sleep 2
+[ -z "$(find)" ]`]]
   const pressed = new Promise(ok => { const p = spawn(...press, { stdio: 'inherit' }); p.on('error', () => ok(-1)); p.on('close', ok) })
   const chosen = await Promise.race([askFolder(), new Promise(ok => setTimeout(() => ok(undefined), 60_000).unref())])
-  assert.equal(await pressed, 0, 'the window was there')
-  assert.ok(chosen && existsSync(chosen), `a folder was chosen: ${chosen}`)
+  assert.equal(await pressed, 0, `the window was there, and closed with ${JSON.stringify(chosen)}`)
+  assert.ok(chosen && existsSync(chosen), `a folder was chosen: ${JSON.stringify(chosen)}`)
   console.log('folder window: opened, and gave the folder chosen in it')
 }
 
