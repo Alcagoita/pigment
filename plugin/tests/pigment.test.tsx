@@ -1003,6 +1003,10 @@ test('evolution: the team without names, each person with only their own work', 
     ['Ana', [['Sprint 22', 5], ['Sprint 23', 14]]], ['Rui', [['Sprint 22', 2]]],
   ])
   expect(people.who[0]!.sprints[1]!.tasks.find(t => t.key === 'KAN-1')!.before).toBe(5)
+  // Rui cost far more and wrote first: still in name order, here and in a sprint's own page by person.
+  const dear = periods.map(p => ({ ...p, rows: [...daysFrom([line23(p.span.from + 1, 'KAN-1', 500, 'Rui')], p.span), ...p.rows] }))
+  expect(evolutionReport(dear, [], at(1, 9), 'app', '', true).who.map(w => w.name)).toEqual(['Ana', 'Rui'])
+  expect(peopleReport(sprintReport(dear[1]!, [], 'app', ''), dear[1]!.rows).people.map(w => w.name)).toEqual(['Ana', 'Rui'])
 })
 
 test('a month, for a team without sprints', () => {
@@ -1166,8 +1170,8 @@ test('cost per person over the sprint\'s tasks, in the summary', () => {
   // KAN-1 is not in this sprint, so Rui's $99 on it doesn't count.
   const people = peopleCost(rows, ['KAN-55', 'KAN-88'])
   expect(people.map(p => [p.person, p.usd, p.prompts, p.tasks, p.tokens, p.cacheRead])).toEqual([
-    ['Rui', 20, 1, 1, 1000, 800],
     ['Ana', 11, 3, 2, 3000, 2400],
+    ['Rui', 20, 1, 1, 1000, 800],
   ])
   const tasks = [{ ticket: 'KAN-55', usd: 10, prompts: 2, lastAt: 0 }, { ticket: 'KAN-88', usd: 21, prompts: 2, lastAt: 0 }]
   const opts = { hasEnded: true, writtenAt: 0 }
@@ -1175,9 +1179,30 @@ test('cost per person over the sprint\'s tasks, in the summary', () => {
   expect(sum.text).toMatch(/## By person/)
   expect(sum.text).toMatch(/\| Rui \| \$20\.00 \| 1k \| 80% \| 1 \| 1h \| 1 \| Opus 5\.5 \|/)
   expect(sum.text).toMatch(/\| Ana \| \$11\.00 \| 3k \| 80% \| 3 \| 3h \| 2 \| Opus 5\.5 91% · Sonnet 5\.5 9% \|/)
-  expect(sum.text.indexOf('Rui')).toBeLessThan(sum.text.indexOf('| Ana'))
+  expect(sum.text.indexOf('| Ana')).toBeLessThan(sum.text.indexOf('| Rui'))
   expect(summaryMarkdown('Sprint 21', tasks, { ...opts, people: null }).text).toMatch(/couldn't get the cost per person/)
   expect(summaryMarkdown('Sprint 21', tasks, opts).text).not.toMatch(/By person/)
+})
+
+test('people are listed by name, whoever cost, worked or did the most', () => {
+  const H = 3_600_000, now = 100 * H
+  // Each number puts them in another order than their names do.
+  const people = [{ person: 'Rui', usd: 90, n: 3 }, { person: 'Ana', usd: 5, n: 1 }, { person: 'Zé', usd: 200, n: 5 }, { person: 'Eva', usd: 40, n: 4 }]
+  const names = ['Ana', 'Eva', 'Rui', 'Zé']
+  const lines = people.flatMap(p => Array.from({ length: p.n }, (_, i) => ({ at: 1, session: p.person, person: p.person, ticket: `KAN-${i}`, usd: p.usd / p.n, input: 1, output: 1, cacheRead: 0, cacheWrite: 0, activeMs: p.n * H, model: 'claude-opus-5-5' })))
+  const cost = peopleCost(peopleFrom(lines), ['KAN-0', 'KAN-1', 'KAN-2', 'KAN-3', 'KAN-4'])
+  expect(cost.map(p => p.person)).toEqual(names)
+  const { text } = summaryMarkdown('Sprint 23', [], { hasEnded: true, writtenAt: 0, people: cost })
+  expect(text.split('\n').map(l => /^\| (Ana|Eva|Rui|Zé) \|/.exec(l)?.[1]).filter(Boolean)).toEqual(names)
+
+  const open = (minutes: number) => people.map(p => ({ session: p.person, person: p.person, ticket: 'KAN-1', usd: p.usd, lastAt: now - minutes * 60_000 - p.n * 60_000 }))
+  expect(liveFrom(open(0), now).map(s => s.person)).toEqual(names)
+  expect(teamNow(open(0)).map(s => s.person)).toEqual(names)
+  expect(quietFrom(open(60), now).map(s => s.person)).toEqual(names)
+  // One person's own sessions: the latest first at work, the longest quiet first.
+  const two = (a: number, b: number) => [a, b].map(m => ({ session: String(m), person: 'Ana', ticket: 'KAN-1', usd: 1, lastAt: now - m * 60_000 }))
+  expect(liveFrom(two(5, 2), now).map(s => s.session)).toEqual(['2', '5'])
+  expect(quietFrom(two(60, 90), now).map(s => s.session)).toEqual(['90', '60'])
 })
 
 test('a task in Testing: offer to log the worked time, then log it in Jira', {
