@@ -187,7 +187,7 @@ Pigment leads with tasks and the sprint, not with people. It's there to see how 
 - `node plugin/codex/try.mjs` — Pigment in the real Codex on this computer, with a home of its own and a stand-in for the model; it needs no account
 - `node plugin/server/setup.mjs --project <folder> --dry-run` — what the server setup would do
 
-Every pull request runs the core, server and Codex tests, and `try.mjs`, on a Mac, Windows and Linux (`.github/workflows/test.yml`).
+Every pull request runs these tests and `try.mjs` on a Mac, Windows and Linux (`.github/workflows/test.yml`).
 
 ## Author
 

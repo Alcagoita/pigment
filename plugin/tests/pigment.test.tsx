@@ -51,17 +51,19 @@ function engine(on: TestOn, branch: string | { name: string }, cost: { usd: numb
   const store = new Map<string, unknown>()
   const env: Record<string, string> = opts.isWindows ? { OS: 'Windows_NT', USERPROFILE: 'C:\\Users\\t', HOME: '/c/other' } : { HOME: '/home/t' }
   on('env.get', (_, e) => ({ value: env[(e as unknown as { name: string }).name] }))
+  // The pretend disk's names have / on every system: on Windows the engine asks for D:\work\app.
+  const at = (e: unknown) => (e as { path: string }).path.replaceAll('\\', '/').replace(/^[A-Z]:(?=\/(work|home)\b)/i, '')
   on('fs.stat', (_, e) => {
-    const p = (e as unknown as { path: string }).path.replace(/\/$/, '')
-    const isDir = [...files.keys()].some(k => k.startsWith(p + '/') || k.startsWith(p + '\\'))
+    const p = at(e).replace(/\/$/, '')
+    const isDir = [...files.keys()].some(k => k.startsWith(p + '/'))
     if (!files.has(p) && !isDir) throw new Error('fs.stat failed: ENOENT')
     return { value: { kind: isDir ? 'dir' : 'file', size: 1, mtimeMs: 0, isLink: false } } as never
   })
-  on('fs.exists', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.has(p) || [...files.keys()].some(k => k.startsWith(p + '/')) } })
-  on('fs.read', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.get(p) ?? (/\/report\/(sprint|people|evolution)\.html$/.test(p) ? 'PAGE /*BRAND*/ /*DATA*/' : p.endsWith('/report/brand.css') ? 'LOOK' : '') } })
-  on('fs.write', (_, e) => { const a = e as unknown as { path: string; text: string }; files.set(a.path, a.text); return { value: undefined } })
+  on('fs.exists', (_, e) => { const p = at(e); return { value: files.has(p) || [...files.keys()].some(k => k.startsWith(p + '/')) } })
+  on('fs.read', (_, e) => { const p = at(e); return { value: files.get(p) ?? (/\/report\/(sprint|people|evolution)\.html$/.test(p) ? 'PAGE /*BRAND*/ /*DATA*/' : p.endsWith('/report/brand.css') ? 'LOOK' : '') } })
+  on('fs.write', (_, e) => { const a = e as unknown as { path: string; text: string }; files.set(at(e), a.text); return { value: undefined } })
   on('fs.list', (_, e) => {
-    const dir = (e as unknown as { path: string }).path + '/'
+    const dir = at(e) + '/'
     const names = [...files.keys()].filter(k => k.startsWith(dir) && !k.slice(dir.length).includes('/')).map(k => k.slice(dir.length))
     return { value: names.map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })) }
   })
@@ -1477,7 +1479,7 @@ test('on Windows: the key and a report are kept without a shell, and the page op
   const ui = await $.ui.mount({ ...pane('Pigment · Your work'), surface: 'desktop' })
   await ui.input({ key: 'team-key', text: 'k3y-0123456789abcdef' } as never)
   // Tried on a Mac or Linux, whose engine takes C:\ for a name in the project: only where it was put matters here.
-  const kept = (end: string) => files.get([...files.keys()].find(k => k.endsWith(`C:\\Users\\t/.pigment/${end}`)) ?? '')
+  const kept = (end: string) => files.get([...files.keys()].find(k => k.endsWith(`C:/Users/t/.pigment/${end}`)) ?? '')
   expect(kept('keys/pigment-brush.team.workers.dev.txt')).toBe('k3y-0123456789abcdef')
   await $.command.run({ command: 'pigment', args: 'sprint 23 people' } as never)
   expect(kept('reports/app-sprint-23-people.html')).toMatch(/"name":"Ana"/)

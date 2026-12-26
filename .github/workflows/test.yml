@@ -1,4 +1,5 @@
-# Pigment on a Mac, Windows and Linux: its own tests, then the real Codex with Pigment in it (codex/try.mjs).
+# Pigment on a Mac, Windows and Linux: its own tests, the mod in Claude Code's test engine, and the real Codex with
+# Pigment in it (codex/try.mjs).
 name: Tests
 on:
   push:
@@ -27,6 +28,21 @@ jobs:
         if: ${{ !cancelled() }}
       - run: node plugin/codex/test.mjs
         if: ${{ !cancelled() }}
+  claude:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm install --global @anthropic-ai/claude-code
+      - run: claude plugin validate plugin
+      - run: claude plugin test plugin
   codex:
     strategy:
       fail-fast: false

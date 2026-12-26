@@ -65,6 +65,6 @@ Two views, picked in `/config` (**View**):
 - Type-check with the generated `plugin/tsconfig.json` (`tsc -p plugin`)
 - `node plugin/core/test.mjs` when `plugin/core/` changes (Node 22.18 or later)
 - `node plugin/codex/test.mjs` when `plugin/codex/` or `plugin/core/` changes; a new OpenAI model needs its price in `prices.json`
-- `node plugin/codex/try.mjs` when `plugin/codex/` changes: Pigment in the real Codex. The pull request's checks run all of these but the Claude Code ones on a Mac, Windows and Linux
+- `node plugin/codex/try.mjs` when `plugin/codex/` changes: Pigment in the real Codex. The pull request's checks run all of these but the type-check on a Mac, Windows and Linux
 - `node plugin/server/test.mjs` when `plugin/server/` changes
 - Pane changes: look at both views in the desktop app, light and dark; for Codex, the panel in the ChatGPT app
