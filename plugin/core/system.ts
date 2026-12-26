@@ -34,7 +34,9 @@ const PROMPT = 'Choose the folder your team shares'
 /** The computer's own window to choose a folder. Prints the path (`chosenFrom`), or nothing when it was closed; fails where there is none. */
 export const pickFolder = (isWindows: boolean): string[] => (isWindows
   ? powershell(`${STRICT}Add-Type -AssemblyName System.Windows.Forms; ` +
-    `$top = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }; ` +
+    // A window nobody sees, shown first: a program started out of sight has its first window hidden too.
+    `$top = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; Opacity = 0; ShowInTaskbar = $false; StartPosition = 'CenterScreen'; Width = 1; Height = 1 }; ` +
+    `$top.Show(); $top.Activate(); ` +
     `$ask = New-Object System.Windows.Forms.FolderBrowserDialog -Property @{ Description = '${PROMPT}' }; ` +
     `if ($ask.ShowDialog($top) -eq 'OK') { [Uri]::EscapeDataString($ask.SelectedPath) }`)
   : ['sh', '-c', `

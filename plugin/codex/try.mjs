@@ -116,8 +116,15 @@ async function onTheDesk() {
 
   // Someone presses the window's own OK; where it starts is the system's choice.
   const press = isWindows
-    ? ['powershell.exe', ['-NoProfile', '-Command', "$w = New-Object -ComObject WScript.Shell; foreach ($i in 1..60) { if ($w.AppActivate('Browse For Folder')) { Start-Sleep -Milliseconds 500; $w.SendKeys('{ENTER}'); exit 0 }; Start-Sleep -Milliseconds 500 }; exit 1"]]
-    : ['sh', ['-c', 'for i in $(seq 60); do id=$(xdotool search --name "Choose the folder" | tail -1); if [ -n "$id" ]; then sleep 1; xdotool windowfocus "$id" key Return; exit 0; fi; sleep 0.5; done; exit 1']]
+    ? ['powershell.exe', ['-NoProfile', '-Command', "$w = New-Object -ComObject WScript.Shell; foreach ($i in 1..60) { if ($w.AppActivate('Browse For Folder')) { Start-Sleep -Milliseconds 500; $w.SendKeys('{ENTER}'); exit 0 }; Start-Sleep -Milliseconds 500 }; Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle; exit 1"]]
+    : ['sh', ['-c', `find() { xdotool search --onlyvisible --name "Choose the folder" 2>/dev/null | tail -1; }
+for i in $(seq 40); do [ -n "$(find)" ] && break; sleep 0.5; done
+[ -n "$(find)" ] || exit 1
+for key in Return alt+s alt+o ctrl+Return; do
+  id=$(find); [ -n "$id" ] || exit 0
+  xdotool windowactivate --sync "$id"; sleep 1; xdotool key "$key"; sleep 2
+done
+[ -z "$(find)" ] || { xdotool search --onlyvisible --name . | while read w; do xdotool getwindowname "$w"; done; import -window root "$RUNNER_TEMP/window.png"; exit 2; }`]]
   const pressed = new Promise(ok => { const p = spawn(...press, { stdio: 'inherit' }); p.on('error', () => ok(-1)); p.on('close', ok) })
   const chosen = await Promise.race([askFolder(), new Promise(ok => setTimeout(() => ok(undefined), 60_000).unref())])
   assert.equal(await pressed, 0, 'the window was there')

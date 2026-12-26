@@ -43,10 +43,16 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xclip xdg-utils zenity xdotool openbox
+          sudo apt-get install -y -qq xvfb xclip xdg-utils zenity xdotool openbox imagemagick
           printf '#!/bin/sh\nexit 0\n' > "$RUNNER_TEMP/browser" && chmod +x "$RUNNER_TEMP/browser"
           BROWSER="$RUNNER_TEMP/browser" xvfb-run -a sh -c 'openbox & node plugin/codex/try.mjs desk'
       - if: runner.os == 'Windows'
         run: node plugin/codex/try.mjs desk
       - if: runner.os == 'macOS'
         run: node plugin/codex/try.mjs
+      - if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: ${{ runner.temp }}/window.png
+          if-no-files-found: ignore
