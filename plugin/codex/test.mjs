@@ -182,7 +182,11 @@ function openPanel(session, more = {}) {
   return { see, ask, until, press: (button, value) => see('pigment_press', { button, ...(value ? { value } : {}) }), close: () => new Promise(ok => { p.on('close', ok); p.stdin.end() }) }
 }
 const card = (v, id) => v.cards.find(c => c.id === id)
-const files = dir => readdirSync(dir, { withFileTypes: true }).flatMap(f => (f.name === '.git' ? [] : f.isDirectory() ? files(join(dir, f.name)) : [join(dir, f.name)]))
+// Helpers may still be at work as the test looks: a file that has just gone isn't there.
+const listed = dir => { try { return readdirSync(dir, { withFileTypes: true }) } catch (err) { if (err.code === 'ENOENT') return []; throw err } }
+const textOf = f => { try { return readFileSync(f, 'utf8') } catch (err) { if (err.code === 'ENOENT') return ''; throw err } }
+const isRunning = pid => { try { process.kill(pid, 0); return true } catch { return false } }
+const files = dir => listed(dir).flatMap(f => (f.name === '.git' ? [] : f.isDirectory() ? files(join(dir, f.name)) : [join(dir, f.name)]))
 const isPrivate = f => isWindows || (statSync(f).mode & 0o777) === 0o600 // on Windows the person's own folder is
 const linesIn = dir => files(join(dir, '.pigment')).filter(f => f.endsWith('.jsonl')).flatMap(f => readFileSync(f, 'utf8').trim().split('\n').map(l => ({ file: basename(f), ...JSON.parse(l) })))
 
@@ -319,17 +323,24 @@ async function onThisComputer() {
   assert.equal(new Set(lines.filter(l => l.session.startsWith('many-')).map(l => l.session)).size, 12)
 
   // Codex stops the hooks still at work when a chat closes. What one leaves behind holds nobody up: the closing hook
-  // has three seconds, and the chat's last prompt counts on the task it moved to.
-  const lock = join(home, '.pigment', 'codex', `${basename(files(join(home, '.pigment', 'codex', 'projects')).find(f => f.includes('/app-')), '.json')}.lock`)
-  for (const [session, pid] of [['cut-1', spawnSync(process.execPath, ['-e', '']).pid], ['cut-2', 0]]) {
-    await hook('UserPromptSubmit', session, wt, { turn_id: 'z', prompt: SECRET })
-    await hook('PostModelRequest', session, wt, { turn_id: 'z', kind: 'sampling', token_usage: use(100_000, 0, 0) })
-    git(wt, 'switch', '-q', '-c', `KAN-${session.at(-1)}-${session}`)
-    mkdirSync(lock)
-    if (pid) writeFileSync(join(lock, 'pid'), String(pid))
-    await hook('SessionEnd', session, wt, { reason: 'other' })
-    assert.ok(linesIn(app).some(l => l.session === session && l.usd === 0.8), `${session} is counted`)
-    assert.ok(!existsSync(lock))
+  // has three seconds, and the chat's last prompt counts on the task it moved to. In a project of its own, with the
+  // team just told of each chat: else a chat's first request starts a helper that takes the same lock for a moment.
+  // Nobody else is at work here, so a lock still there is one the closing hook left.
+  const closing = project('closing', 'KAN-1-first')
+  mkdirSync(join(closing, '.pigment'))
+  writeFileSync(join(closing, '.pigment', 'config.json'), JSON.stringify({ version: 1, storage: 'local' }))
+  const codexDir = join(home, '.pigment', 'codex')
+  const lockOf = () => join(codexDir, `${basename(files(join(codexDir, 'projects')).find(f => f.includes('/closing-')), '.json')}.lock`)
+  for (const [session, left] of [['cut-0'], ['cut-1', spawnSync(process.execPath, ['-e', '']).pid], ['cut-2', 'no pid yet']]) {
+    await hook('UserPromptSubmit', session, closing, { turn_id: 'z', prompt: SECRET })
+    writeFileSync(join(codexDir, 'chats', `${session}.beat`), '')
+    await hook('PostModelRequest', session, closing, { turn_id: 'z', kind: 'sampling', token_usage: use(100_000, 0, 0) })
+    git(closing, 'switch', '-q', '-c', `KAN-${session.at(-1)}0-${session}`)
+    if (left) mkdirSync(lockOf())
+    if (typeof left === 'number') writeFileSync(join(lockOf(), 'pid'), String(left))
+    await hook('SessionEnd', session, closing, { reason: 'other' })
+    assert.ok(linesIn(closing).some(l => l.session === session && l.usd === 0.8), `${session} is counted`)
+    assert.ok(!existsSync(lockOf()), `${session}: the closing hook leaves no lock`)
   }
 
   // A folder that isn't in git is a project too, with no ticket.
@@ -684,8 +695,12 @@ let failed
 try {
   await parts[only]()
   // Not one word of a prompt or an answer, anywhere.
-  for (const f of files(tmp)) assert.ok(!readFileSync(f, 'utf8').includes(SECRET), f)
-  assert.ok(!files(tmp).some(f => /\.tmp$|\.lock\//.test(f)))
+  for (const f of files(tmp)) assert.ok(!textOf(f).includes(SECRET), f)
+  // Nor a lock or a half-written file from a process that is gone. A helper still at work may have one.
+  for (const f of files(tmp).filter(x => /\.tmp$|\.lock\//.test(x))) {
+    const pid = Number(/\.(\d+)\.tmp$/.exec(f)?.[1] ?? textOf(f))
+    assert.ok(isRunning(pid) || !existsSync(f), `left behind: ${f}`)
+  }
 } catch (err) { failed = err }
 // Windows keeps a folder while a program is still in it, so one left running shows here.
 try { rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) } catch (err) {
