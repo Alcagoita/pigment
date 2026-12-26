@@ -412,12 +412,16 @@ async function aLookAlike() {
   } finally { server.close() }
 }
 
+const openPanelAndSet = async (session, view) => { const p = openPanel(session); await p.ask('pigment_view', { view }); await p.close() }
 async function withSettings() {
   const dir = project('mine', 'KAN-4-x')
   await prompt('s1', dir, 'a')
   const set = settings => panel('s1', 'pigment_press', { button: 'settings', settings })
   let v = await set({ role: 'manager', person: 'Ana L.', projectFolder: '', somethingElse: 'x' })
   assert.deepEqual([v.role, v.settings.person, v.settings.somethingElse], ['manager', 'Ana L.', undefined])
+  await openPanelAndSet('s1', 'developer')
+  assert.equal((await panel('s1')).role, 'developer')
+  assert.equal((await set({ role: 'manager' })).role, 'manager', 'the setting wins over what this chat had')
   await prompt('s1', dir, 'b')
   await panel('s1', 'pigment_press', { button: 'local' })
   assert.deepEqual(linesIn(dir).map(l => l.person).sort(), ['Ana L.', 'Ana Lima'])
@@ -494,7 +498,11 @@ async function withATeamServer() {
 
     // ── The sprint, for whoever runs it: Jira's, everyone's numbers, both tools ──
     const p = openPanel('d1')
-    v = await p.press('view', 'manager')
+    // One view at a time, and nothing in the panel to turn to the other: it is each person's setting.
+    v = await p.see()
+    assert.deepEqual([v.role, v.sprint], ['developer', undefined])
+    await p.ask('pigment_view', { view: 'manager' })
+    v = await p.see()
     assert.deepEqual([v.role, v.title, v.sprint.name, v.sprint.usd], ['manager', 'Pigment · team · Sprint 23', 'Sprint 23', '$10.00'])
     assert.deepEqual(v.sprint.team.map(t => [t.who, t.tickets, t.model]).sort(), [['Rui', 'KAN-90', 'Opus 5.5'], ['You', 'KAN-90', 'GPT-6.3 Astra']])
     assert.equal(v.sprint.models.length, 2)

@@ -49,7 +49,7 @@ The first time in a project it asks where to keep the numbers: **Just on this co
 
 It has everything the Claude Code version has: both views, the reports, Jira, the team server and its settings. The numbers join the project's own, in the same files or team server and on the same tasks, whichever tool the work was done in, so a manager sees the whole sprint from either one. What is different in Codex:
 
-- **The views** switch at the top of the panel, for that chat only. The default is in **Settings**, at the end of the panel, with your name and the rest.
+- **The view** is one per person, Developer or Manager, in **Settings** at the end of the panel, with your name and the rest. `$pigment manager` or `$pigment developer` in the chat changes it for that chat only.
 - **Reports** are buttons in The sprint. For any other sprint or month, write `$pigment sprint 23`, `$pigment sprint 23 people` or `$pigment month november` in the chat.
 - **Jira** is the connection you are signed in to in Codex, with nothing to set.
 - **Costs** are worked out from each request's tokens and [OpenAI's list prices](https://developers.openai.com/api/docs/pricing), kept in `plugin/codex/prices.json`, at Standard speed: Codex doesn't say when a chat used Fast mode, so that costs more than shown. A model that isn't on the list counts as $0.00, and the panel says so.

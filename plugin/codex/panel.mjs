@@ -22,7 +22,7 @@ export const page = () => readFileSync(new URL('./panel.html', import.meta.url),
 
 const BUTTONS = [
   'local', 'cloud', 'cloud-close', 'card-later', 'key', 'key-trust', 'key-copy', 'server-update', 'server-later', 'server-done', 'team-copy', 'team-later',
-  'claim', 'optimize', 'snooze', 'log', 'log-later', 'report', 'summary-open', 'summary-copy', 'summary-close', 'view', 'settings', 'jira-token', 'jira-token-forget',
+  'claim', 'optimize', 'snooze', 'log', 'log-later', 'report', 'summary-open', 'summary-copy', 'summary-close', 'settings', 'jira-token', 'jira-token-forget',
 ]
 const forPage = { ui: { visibility: ['app'] } }
 const TOOLS = [
@@ -87,7 +87,13 @@ async function optimize(session, { root }) {
 
 /** What a button did: a sentence for the person, when there is something to say. */
 async function press(session, { button, value, settings }) {
-  if (button === 'settings') { saveSettings(settings); return 'Saved. It holds for every project on this computer.' }
+  if (button === 'settings') {
+    const chat = readChat(session)
+    // A view chosen in Settings is for this chat too, whatever $pigment had set here.
+    if (chat?.root && settings?.role) setPrefs(chat.root, session, { view: undefined })
+    saveSettings(settings)
+    return 'Saved. It holds for every project on this computer.'
+  }
   if (button === 'jira-token') return useCopiedToken() || 'Saved on this computer, in a file only you can read.'
   if (button === 'jira-token-forget') { forgetToken(); return "Forgotten. It's no longer on this computer." }
   const chat = readChat(session)
@@ -130,7 +136,6 @@ async function press(session, { button, value, settings }) {
     case 'summary-open': { const s = summaryOf(place); return !s?.page || openPage(join(root, s.page)) ? '' : `It's in ${s.page}.` }
     case 'summary-copy': { const s = summaryOf(place); return !s ? '' : copy(s.text) ? 'Copied.' : `It's in ${s.path}.` }
     case 'summary-close': closeSummary(place); return ''
-    case 'view': setPrefs(root, session, { view: viewFrom(value ?? '') ?? 'developer' }); return ''
     default: return ''
   }
 }
@@ -144,7 +149,7 @@ async function callTool(session, name, args = {}) {
     if (!chat?.root) return text('Nothing counted in this chat yet. I start with the next prompt.')
     if (!isCounted(chat.root)) return text("This chat is outside the folder Pigment counts, so there's nothing to show.")
     if (name === 'pigment_report') return text(await report(chat, chat, String(args.report ?? '')))
-    if (viewFrom(args.view ?? '')) await press(session, { button: 'view', value: args.view })
+    if (viewFrom(args.view ?? '')) setPrefs(chat.root, session, { view: viewFrom(args.view) })
     const { role } = await viewFor(session)
     return text(`${role === 'manager' ? 'The sprint view' : 'Your work view'} is set for this chat. It's in Pigment's panel, beside the chat.`)
   }

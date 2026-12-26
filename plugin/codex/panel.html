@@ -58,9 +58,6 @@ button:disabled{opacity:.6;cursor:default}
 .people{display:flex;flex-wrap:wrap;gap:18px}
 .people>div{display:flex;gap:10px;align-items:center}
 .people b{display:block;font-weight:600}
-.tabs{display:flex;gap:4px;padding:3px;margin-bottom:16px;border:1px solid var(--line);border-radius:12px}
-.tabs button{flex:1;min-height:34px;border:0;border-radius:9px;color:var(--mute);font-weight:500}
-.tabs button[aria-pressed=true]{background:var(--track);color:var(--ink);font-weight:600}
 form{display:grid;gap:12px;margin-top:12px}
 label{display:grid;gap:4px;font-size:13px;font-weight:500}
 label span{font-weight:400;color:var(--mute);font-size:12px}
@@ -72,7 +69,6 @@ input,select{font:inherit;width:100%;min-height:40px;padding:0 12px;color:inheri
 <body>
 <main>
 <header><span data-art="developer"><!--DEVELOPER--></span><span data-art="manager" hidden><!--MANAGER--></span><h1 id="title">Your work</h1></header>
-<nav class="tabs" id="tabs" aria-label="View" hidden><button data-press="view" data-value="developer">Your work</button><button data-press="view" data-value="manager">The sprint</button></nav>
 <p id="said" class="card" role="status" hidden></p>
 <div id="empty" class="note" hidden></div>
 <div id="cards" class="cards"></div>
@@ -81,7 +77,7 @@ input,select{font:inherit;width:100%;min-height:40px;padding:0 12px;color:inheri
 <section id="settings" hidden>
   <button class="link" id="open-settings" aria-expanded="false">Settings</button>
   <form id="form" hidden>
-    <label>Opens on<select name="role"><option value="developer">Your work</option><option value="manager">The sprint</option></select></label>
+    <label>View<select name="role"><option value="developer">Developer</option><option value="manager">Manager</option></select><span>Developer: your prompts, task and chat. Manager: the sprint by task and who is working now.</span></label>
     <label>Your name<input name="person" autocomplete="off"><span>How you appear to the team. Empty: the name in your git settings.</span></label>
     <label>Project folder<input name="projectFolder" autocomplete="off" spellcheck="false"><span>Count only chats inside this folder, by its full path. Empty counts every project.</span></label>
     <label>Log time at status<input name="logOnStatus" placeholder="Testing" autocomplete="off"><span>When your task reaches this Jira status, I offer to log your worked time. Done always counts too.</span></label>
@@ -219,12 +215,11 @@ function draw(v, isForced) {
   drawn = now
   const at = document.activeElement, keep = at && at.dataset && (at.dataset.press || at.dataset.fold) ? [at.dataset.press, at.dataset.value, at.dataset.fold] : null
   const isManager = v.role === 'manager'
-  show('empty', !v.isCounted); show('tabs', v.isCounted); show('foot', v.isCounted); show('settings', true)
+  show('empty', !v.isCounted); show('foot', v.isCounted); show('settings', true)
   $('empty').textContent = v.outside ? `This chat is outside ${v.outside}, so I'm not counting it.`
     : "Nothing counted in this chat yet. I start with the next prompt you send. If I stay quiet, Codex may be waiting for you to approve Pigment's hooks, in Settings, under Hooks."
   $('title').textContent = v.title || 'Pigment'
   for (const a of document.querySelectorAll('[data-art]')) a.hidden = a.dataset.art !== (isManager ? 'manager' : 'developer')
-  for (const b of $('tabs').children) b.setAttribute('aria-pressed', String(b.dataset.value === v.role))
   $('cards').replaceChildren(...(v.cards || []).filter(c => isUp(c) && !(isManager && c.isInSprint)).map(card))
   $('view').replaceChildren(...(v.isCounted ? (isManager ? theSprint(v) : yourWork(v)).filter(Boolean) : []))
   $('foot').replaceChildren(...(v.isCounted ? foot(v) : []))
@@ -258,7 +253,6 @@ document.addEventListener('click', async e => {
   if (!b.dataset.press) return
   b.disabled = true
   if (b.dataset.busy) b.textContent = b.dataset.busy
-  if (b.dataset.value === 'manager' && seen.role !== 'manager') draw({ ...seen, role: 'manager', sprint: null, cards: [] })
   try { await call('pigment_press', { button: b.dataset.press, ...(b.dataset.value ? { value: b.dataset.value } : {}) }) } catch { tell("That didn't work just now. Nothing changed; try again in a moment.") }
   b.disabled = false
   draw(seen, true)
