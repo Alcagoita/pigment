@@ -24,9 +24,9 @@ jobs:
           node-version: 24
       - run: node plugin/core/test.mjs
       - run: node plugin/server/test.mjs
-        if: always()
+        if: ${{ !cancelled() }}
       - run: node plugin/codex/test.mjs
-        if: always()
+        if: ${{ !cancelled() }}
   codex:
     strategy:
       fail-fast: false
