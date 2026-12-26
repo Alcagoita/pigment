@@ -20,6 +20,7 @@ Two views, picked in `/config` (**View**):
 | `plugin/core/lib.ts` | Costs, worked time, signals, where the numbers go and how they're sent, Jira parsing, summaries (tested directly) |
 | `plugin/core/types.ts` | The numbers' types (from `plugin/types/index.d.ts`), and `Tool`: where the work was done |
 | `plugin/core/port.ts` | What the shared work needs from a tool (`Port`: files, clock, server, Jira) and what it knows of the project (`Desk`) |
+| `plugin/core/folder.ts` | The shared folder: how it's chosen, made, found and added to, with the same commands from both tools |
 | `plugin/core/jira.ts`, `plugin/core/sprint.ts` | Jira and logging time; the sprint view's numbers, making and saving reports, a sprint that ended |
 | `plugin/core/team.ts` | How a project offers Pigment to its team, in Claude Code and in Codex |
 | `plugin/hooks/claude.ts` | What only Claude Code needs: who sent a prompt |
@@ -39,7 +40,8 @@ Two views, picked in `/config` (**View**):
 
 - **The ticket comes from the branch name** (`KAN-55-invite-link` → KAN-55).
 - **Worked time** is each prompt's turn plus the reading and thinking before it when the gap is under 15 minutes; longer pauses don't count.
-- **Where the numbers live** is chosen once per project in `.pigment/config.json`: on this computer (`.pigment/*.jsonl`, out of git) or the team's cloud.
+- **Where the numbers live** is chosen once per project in `.pigment/config.json`: on this computer (`.pigment/*.jsonl`, out of git), a folder the team shares, or the team's cloud.
+- **A shared folder** is named in the project's file, never by its path: each computer keeps its own in `~/.pigment/folders/`. Each computer writes only its own files there, and only files with names Pigment gives are read, so a copy made by a sync isn't counted twice. Without its `pigment.json` the folder isn't there: nothing is written, and the numbers wait.
 - **Jira** comes through the Atlassian connector Claude Code is already signed in to: Pigment finds it by its tools, finds the site that knows the project, and reads the open sprint and logs worked time through it. The Jira settings in `/config` are only a fallback.
 
 ## Rules

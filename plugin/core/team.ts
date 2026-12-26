@@ -52,5 +52,5 @@ export const TEAM_FILES = ['.pigment/config.json', '.pigment/.gitignore', '.clau
 export function shareRequest(missing: readonly string[]): string {
   const files = missing.map(f => `\`${f}\``).join(', ')
   return `Please commit ${files} and push it, following this project's rules for branches, tickets and pull requests. ` +
-    `They let everyone who opens this project use Pigment with the same team server. Nothing in them is secret: the team key is never in the repository.`
+    `They let everyone who opens this project use Pigment and find where the project keeps its numbers. Nothing in them is secret: a team key is never in the repository.`
 }

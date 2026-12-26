@@ -2,7 +2,7 @@
 // project, and the team server's own code over an in-memory database. Nothing leaves this computer.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,7 +19,7 @@ const near = (a, b, why) => assert.ok(Math.abs(a - b) < 1e-9, `${why ?? ''} ${a}
 const json = f => JSON.parse(readFileSync(f, 'utf8'))
 
 // Each part has a home and projects of its own, so they run at the same time: "node test.mjs oneChat" runs one.
-const parts = { onThisComputer, oneChat, inMyCloud, aLookAlike, withSettings, withATeamServer }
+const parts = { onThisComputer, oneChat, inMyCloud, inASharedFolder, aLookAlike, withSettings, withATeamServer }
 const only = process.argv[2]
 if (!only) {
   const codes = await Promise.all(Object.keys(parts).map(n => new Promise(ok => spawn(process.execPath, ['--disable-warning=ExperimentalWarning', fileURLToPath(import.meta.url), n], { stdio: 'inherit' }).on('close', ok))))
@@ -394,6 +394,69 @@ esac
 }
 
 /** A project naming a server I have a key for only by a name alike: nothing is sent until the person says it's theirs. */
+async function inASharedFolder() {
+  const app = project('app', 'KAN-55-invite')
+  const team = join(tmp, 'One Drive'); mkdirSync(team)
+  // The window to choose a folder, answering with whatever the test says.
+  const answer = said => writeFileSync(join(bin, 'osascript'), `#!/bin/sh\n${said}\n`, { mode: 0o755 })
+  const said = v => v.said && !v.said.includes('window that opened')
+  // The choice is made by the panel that was pressed, and what it says comes with its next look.
+  const choose = async (value, is) => {
+    const p = openPanel('f1')
+    try {
+      const v = await p.press('folder', value)
+      return is(v) ? v : await p.until('an answer about the folder', is)
+    } finally { await p.close() }
+  }
+
+  await prompt('f1', app, 'a')
+  let v = await panel('f1')
+  assert.deepEqual(card(v, 'ask-local').buttons.map(b => b.label), ['Just on this computer', 'In a shared folder', 'In my cloud', 'Not now'])
+  assert.equal(card(v, 'ask-folder').isBehind, true)
+  answer('exit 1')
+  assert.match((await choose('', said)).said, /Paste the folder's path/)
+  assert.match((await choose(join(tmp, 'nowhere'), said)).said, /can't find that folder/)
+  assert.ok(!existsSync(join(app, '.pigment')), 'nothing written in the project before the choice')
+
+  answer(`echo '${team}/'`)
+  v = await choose('', v => v.storage === 'folder')
+  const conf = json(join(app, '.pigment', 'config.json'))
+  const dir = join(team, conf.folder)
+  assert.deepEqual([conf.storage, v.folder, v.waiting, v.task.usd, v.cards], ['folder', dir, 0, '$0.80', []])
+  assert.ok(!JSON.stringify(conf).includes(tmp), "one computer's path is never in the project's file")
+  assert.equal(readdirSync(dir).filter(f => /^ana-lima-\d{4}-\d{2}\.[0-9a-f]{6}\.codex\.jsonl$/.test(f)).length, 1)
+  assert.equal(json(join(app, '.claude', 'settings.json')).enabledPlugins['pigment@pigment'], true)
+
+  // Rui works in Claude Code on another computer: one total, and the sprint says where it comes from.
+  const rui = { at: Date.now(), session: 'cl', person: 'Rui', ticket: 'KAN-55', usd: 5, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, activeMs: 0, model: 'claude-opus-5-5' }
+  writeFileSync(join(dir, `rui-${new Date().toISOString().slice(0, 7)}.abcdef.jsonl`), JSON.stringify(rui) + '\n')
+  v = await panel('f1')
+  assert.deepEqual([v.task.usd, v.task.note.endsWith('2 prompts · everyone on it')], ['$5.80', true])
+  await openPanelAndSet('f1', 'manager')
+  v = await panel('f1')
+  assert.match(v.sprint.foot, /counted in the shared folder\./)
+  assert.ok(v.sprint.live.some(l => l.note.startsWith('Rui')))
+  await openPanelAndSet('f1', 'developer')
+
+  // The drive is off: numbers wait here, nothing is made in its place, and it all goes in once it's back.
+  renameSync(team, `${team} off`)
+  await prompt('f1', app, 'b')
+  v = await panel('f1')
+  assert.deepEqual([v.storage, v.waiting, v.task.usd, card(v, 'find-folder').title], ['folder-needs-path', 1, '$1.60', "I can't find the shared folder"])
+  assert.ok(!existsSync(team))
+  renameSync(`${team} off`, team)
+  await prompt('f1', app, 'c')
+  v = await panel('f1')
+  assert.deepEqual([v.storage, v.waiting, v.task.usd, v.cards], ['folder', 0, '$7.40', []])
+
+  // A teammate who never chose it here is asked where it is; a folder that isn't it is told apart.
+  for (const f of files(join(home, '.pigment', 'folders'))) rmSync(f)
+  v = await panel('f1')
+  assert.deepEqual([card(v, 'find-folder').title, card(v, 'find-folder').lines[0].includes(conf.folder)], ["Where is your team's shared folder?", true])
+  assert.match((await choose(tmp, said)).said, /I don't see pigment-app-/)
+  v = await choose(team, v => v.storage === 'folder')
+  assert.equal(v.task.usd, '$7.40')
+}
 async function aLookAlike() {
   const seen = []
   const server = createServer((req, res) => { seen.push([req.url, req.headers.authorization]); res.end('[]') })

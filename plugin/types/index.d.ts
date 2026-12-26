@@ -55,14 +55,16 @@ export type Work = {
   snoozedAt?: number
   isBusy: boolean
   handoffPath?: string
-  /** Where the numbers go: chosen yet, on this computer, the team cloud, or the cloud waiting for this person's key. */
-  storage: 'unchosen' | 'local' | 'cloud' | 'cloud-needs-key'
+  /** Where the numbers go: not chosen yet, on this computer, a shared folder (or one not found here), the team cloud, or the cloud waiting for this person's key. */
+  storage: 'unchosen' | 'local' | 'folder' | 'folder-needs-path' | 'cloud' | 'cloud-needs-key'
+  /** The shared folder's path on this computer, once chosen. */
+  sharedPath?: string
   serverUrl?: string
   /** The session these numbers belong to, so a reload keeps them. */
   sessionId?: string
   /** Rows waiting to be written to the chosen place. */
   waiting: number
-  storageCard: 'ask' | 'cloud-help' | 'cloud-busy' | 'cloud-done' | 'cloud-failed' | 'hidden'
+  storageCard: 'ask' | 'folder-help' | 'cloud-help' | 'cloud-busy' | 'cloud-done' | 'cloud-failed' | 'hidden'
   /** The team server is older than this version needs: offered an update, updating, updated, or stopped. */
   serverCard?: 'old' | 'busy' | 'done' | 'failed'
   /** Why the server update stopped, in a line. */
@@ -133,7 +135,7 @@ export type LiveSession = { session: string; person: string; ticket: string; usd
 export type Sprint = {
   name?: string
   source: 'jira' | 'recent'
-  where: 'team' | 'this computer'
+  where: 'on the team server' | 'in the shared folder' | 'on this computer'
   tasks: TaskCost[]
   total: number
   live: LiveSession[]

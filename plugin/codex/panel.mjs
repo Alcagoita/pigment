@@ -9,7 +9,7 @@ import { askCopy, closeApp } from './app.mjs'
 import { checkOffer, closeSummary, forgetSprint, missingFor, offerPigment, pressLog, pressLogLater, report, requestFor, summaryOf, underWay } from './desk.mjs'
 import { note } from './events.mjs'
 import {
-  chooseLocal, closeSetup, connection, copy, forgetToken, isCounted, openPage, readChat, saveSettings, send, setPrefs, settle, setValue,
+  chooseFolder, chooseLocal, closeSetup, connection, copy, forgetToken, isCounted, openPage, readChat, saveSettings, send, setPrefs, settle, setValue,
   startSetup, useCopiedKey, useCopiedToken, useOldKey, write,
 } from './store.mjs'
 import { hiddenKey, viewFor } from './view.mjs'
@@ -21,7 +21,7 @@ export const page = () => readFileSync(new URL('./panel.html', import.meta.url),
   .replace('<!--DEVELOPER-->', figureSvg('developer', 3)).replace('<!--MANAGER-->', figureSvg('manager', 3)).replace('<!--SMALL-->', figureSvg('developer', 2))
 
 const BUTTONS = [
-  'local', 'cloud', 'cloud-close', 'card-later', 'key', 'key-trust', 'key-copy', 'server-update', 'server-later', 'server-done', 'team-copy', 'team-later',
+  'local', 'folder', 'cloud', 'cloud-close', 'card-later', 'key', 'key-trust', 'key-copy', 'server-update', 'server-later', 'server-done', 'team-copy', 'team-later',
   'claim', 'optimize', 'snooze', 'log', 'log-later', 'report', 'summary-open', 'summary-copy', 'summary-close', 'settings', 'jira-token', 'jira-token-forget',
 ]
 const forPage = { ui: { visibility: ['app'] } }
@@ -109,6 +109,15 @@ async function press(session, { button, value, settings }) {
   }
   switch (button) {
     case 'local': chooseLocal(root); await send(place); offerPigment(root); forgetSprint(place); return "Done. I'll keep the numbers in .pigment/ in this project, out of git."
+    case 'folder': {
+      if (!['unchosen', 'folder', 'folder-needs-path'].includes(connection(place).status)) return ''
+      start(session, 'folder', async () => {
+        const { said, isDone } = await chooseFolder(place, value)
+        if (isDone) { await send(place); offerPigment(root); await missingFor(place, chat, true); forgetSprint(place) }
+        return said
+      })
+      return value?.trim() ? '' : 'Choose the folder in the window that opened.'
+    }
     case 'cloud': return startSetup(root)
     case 'cloud-close': closeSetup(root); await missingFor(place, chat, true); forgetSprint(place); return ''
     case 'card-later': setValue(root, hiddenKey(connection(place)), true); return ''

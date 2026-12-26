@@ -2,7 +2,7 @@
 import type { LiveSession, PersonTask, Sprint, SprintSummary, TaskCost } from './types'
 import type { DayRow, EvolutionData, Period, ReportAsk, ReportData, Span, SprintInfo, SprintPeriod } from './report'
 import type { Desk, JiraLink, Port } from './port'
-import type { JiraIssue } from './lib'
+import type { JiraIssue, Line } from './lib'
 import type { JiraSprint } from './jira'
 // @ts-ignore plain Node needs the extension; the types come through all the same
 import { fromLines, liveFrom, NO_TICKET, openQuiet, peopleCost, peopleFrom, quietFrom, sprintIssue, sprintRows, sprintSlug, summaryMarkdown } from './lib.ts'
@@ -17,9 +17,15 @@ const SPRINTS = '.pigment/sprints'
 /** Jira text inside a JQL string. */
 const quoted = (s: string) => `"${s.replace(/[\\"]/g, '\\$&')}"`
 
+/** Every line in files, for a report: said plainly when the shared folder can't be read, or everyone else would be missing. */
+async function fileLines(p: Port, c: Desk): Promise<Line[]> {
+  if (c.status === 'folder-needs-path') throw new Error("I can't find the shared folder on this computer, so everyone else's numbers would be missing. Pigment's panel has a button to choose it.")
+  return p.lines().catch(err => { throw c.status === 'folder' ? new Error("I couldn't read the shared folder just now.") : err })
+}
+
 /** What was spent between two moments, by day, task, model and person. */
 async function dayRows(p: Port, c: Desk, span: Span, isAsked = true): Promise<DayRow[]> {
-  if (!c.hasServer) return daysFrom(await p.lines(), span)
+  if (!c.hasServer) return daysFrom(await fileLines(p, c), span)
   const tz = -new Date(span.from).getTimezoneOffset()
   try {
     return (await p.json(`${c.server}/v1/days?from=${Math.trunc(span.from)}&to=${Math.ceil(span.to)}&tz=${tz}`, { authorization: `Bearer ${c.teamKey}` })) as DayRow[]
@@ -83,7 +89,7 @@ async function buildMonth(p: Port, c: Desk, which: string): Promise<Built> {
   const issues = raw.map(sprintIssue)
   const all = c.hasServer
     ? (await p.json(`${c.server}/v1/tasks`, { authorization: `Bearer ${c.teamKey}` })) as TaskCost[]
-    : fromLines(await p.lines()).tasks
+    : fromLines(await fileLines(p, c)).tasks
   const earlier = await Promise.all([5, 4, 3, 2, 1].map(async n => {
     const d = new Date(m.year, m.month - n, 1)
     const em = { year: d.getFullYear(), month: d.getMonth() }
@@ -106,7 +112,7 @@ async function buildEvolution(p: Port, c: Desk, isPeople: boolean): Promise<Evol
   if (!sprints.length) throw new Error(`I can't see a sprint in ${link.project}, so there's nothing to compare. ${c.command} month shows a month instead.`)
   const tasks = c.hasServer
     ? (await p.json(`${c.server}/v1/tasks`, { authorization: `Bearer ${c.teamKey}` }).catch(() => { throw new Error("I couldn't reach the team server just now.") })) as TaskCost[]
-    : fromLines(await p.lines()).tasks
+    : fromLines(await fileLines(p, c)).tasks
   const firstAt = tasks.reduce((n, t) => Math.min(n, t.firstAt ?? Infinity), Infinity)
   if (!Number.isFinite(firstAt)) throw new Error("I haven't counted anything in this project yet.")
   const { fit, left } = comparable(sprints, firstAt, now)
@@ -191,7 +197,7 @@ async function peopleRows(p: Port, c: Desk): Promise<PersonTask[] | null> {
   if (c.hasServer) {
     try { return (await p.json(`${c.server}/v1/people`, { authorization: `Bearer ${c.teamKey}` })) as PersonTask[] } catch { return null }
   }
-  return c.status === 'local' ? peopleFrom(await p.lines()) : null
+  return c.status === 'local' || c.status === 'folder' ? fileLines(p, c).then(peopleFrom, () => null) : null
 }
 
 /** The plain Markdown summary, for a server that can't count by day yet. */
@@ -235,14 +241,17 @@ export async function gatherSprint(p: Port, c: Desk): Promise<{ sprint: Sprint; 
       costs = Object.values(l.tasks)
       live = Object.values(l.sessions)
     }
-  } else if (c.status === 'local') {
-    // Every person's files in this project's .pigment folder, plus this computer's live sessions.
-    const fromFiles = fromLines(await p.lines())
+  } else if (c.status === 'local' || c.status === 'folder') {
+    // Every person's files, in this project's .pigment folder or the shared one, plus this computer's live sessions.
+    const lines = await p.lines().catch(err => { if (c.status === 'local') throw err; return null })
+    if (!lines) note = "I couldn't read the shared folder just now. I'll try again in a moment."
+    const fromFiles = lines ? fromLines(lines) : { tasks: Object.values((await p.ledger()).tasks), sessions: [] }
     costs = fromFiles.tasks
     const mine = Object.values((await p.ledger()).sessions)
     live = [...mine, ...fromFiles.sessions.filter(f => !mine.some(m => m.session === f.session))]
     quietPool = mine // only this computer knows which of its sessions ended
   } else {
+    if (c.status === 'folder-needs-path') note = "I can't find the shared folder on this computer, so this is only what I counted here."
     const l = await p.ledger()
     costs = Object.values(l.tasks)
     live = Object.values(l.sessions)
@@ -261,7 +270,7 @@ export async function gatherSprint(p: Port, c: Desk): Promise<{ sprint: Sprint; 
   const next: Sprint = {
     name: js?.name,
     source: js ? 'jira' : 'recent',
-    where: c.hasServer ? 'team' : 'this computer',
+    where: c.hasServer ? 'on the team server' : c.status === 'folder' ? 'in the shared folder' : 'on this computer',
     tasks,
     total: tasks.reduce((n, t) => n + t.usd, 0),
     live: liveFrom(live, now),

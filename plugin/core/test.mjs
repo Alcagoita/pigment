@@ -1,8 +1,12 @@
 // Run: node plugin/core/test.mjs (Node 22.18 or later) — the core on its own, with no Claude Code around it.
 // Importing it here is half the test: a file that needs a tool's own module won't load.
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
-import { deliver, fileFor, fromLines, keyPath, linesByFile, oldKeyPath, parseLines, teamPost, toLine, withLines } from './lib.ts'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { addTo, findFolder, folderAnswer, folderFile, isSharedFile, newFolder, parseFolder, sharedFile } from './folder.ts'
+import { deliver, fileFor, fromLines, keyPath, linesByFile, oldKeyPath, parseConfig, parseLines, statusFor, teamPost, toLine, withLines } from './lib.ts'
 import { monthSpan } from './report.ts'
 
 const here = new URL('./', import.meta.url)
@@ -62,4 +66,58 @@ assert.equal(keyPath('/home/ana', 'http://pigment-brush.x.workers.dev'), null, '
 assert.equal(keyPath('/home/ana', 'https://a.example/../../x'), '/home/ana/.pigment/keys/a.example.txt')
 assert.equal(oldKeyPath('/home/ana', 'https://pigment-brush.x.workers.dev'), '/home/ana/.pigment/keys/pigment-brush.txt')
 assert.equal(keyPath(undefined, 'https://pigment-brush.x.workers.dev'), null)
+
+// ── A shared folder ───────────────────────────────────────────────
+{
+  const id = 'pigment-app-0a1b'
+  const conf = more => parseConfig(JSON.stringify({ version: 1, storage: 'folder', folder: id, ...more }))
+  assert.equal(conf().folder, id)
+  for (const folder of [undefined, '', '../x', 'pigment-../..', 'pigment-a/b', 7]) assert.equal(conf({ folder }), null, 'a name that could lead elsewhere is no choice')
+  assert.deepEqual([true, false].map(hasFolder => statusFor(conf(), { serverUrl: 'https://x.example', teamKey: 'k', hasFolder })), ['folder', 'folder-needs-path'])
+
+  const tmp = mkdtempSync(join(tmpdir(), "pigment folder's "))
+  try {
+    const shared = join(tmp, "Ana's Team"), ana = join(tmp, 'ana'), rui = join(tmp, 'rui')
+    for (const d of [shared, ana, rui]) mkdirSync(d)
+    const run = (home, [cmd, ...args], input) => execFileSync(cmd, args, { env: { PATH: process.env.PATH, HOME: home }, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] })
+    const mine = (home, id) => parseFolder(readFileSync(folderFile(home, id), 'utf8'))
+
+    assert.match(folderAnswer(run(ana, newFolder(join(tmp, 'nowhere'), 'app'))).why, /can't find that folder/)
+    const made = folderAnswer(run(ana, newFolder(shared + '/', 'My App')))
+    assert.match(made.id, /^pigment-my-app-[0-9a-f]{4}$/)
+    assert.equal(made.path, join(shared, made.id))
+    assert.equal(JSON.parse(readFileSync(join(made.path, 'pigment.json'), 'utf8')).project, made.id)
+
+    // A teammate finds it by its name, in the folder or as the folder; another folder is told apart, and nothing is made there.
+    assert.match(folderAnswer(run(rui, findFolder(tmp, made.id)), made.id).why, new RegExp(`don't see ${made.id}`))
+    assert.ok(!existsSync(join(rui, '.pigment')) && !readdirSync(tmp).some(f => f.startsWith('pigment-')))
+    for (const at of [shared, made.path]) assert.equal(folderAnswer(run(rui, findFolder(at, made.id))).path, made.path)
+    const [a, r] = [mine(ana, made.id), mine(rui, made.id)]
+    assert.notEqual(a.computer, r.computer)
+    run(ana, findFolder(shared, made.id))
+    assert.deepEqual(mine(ana, made.id), a, 'chosen again, this computer keeps its files')
+    writeFileSync(join(rui, 'home.txt'), '')
+    assert.equal(folderAnswer(run(tmp, findFolder("~/Ana's Team", made.id))).path, made.path, 'a path from the home folder')
+
+    // Each computer adds to its own file, even after a last row left without a line break; a copy a sync made isn't read.
+    const l = { at: AT, session: 's', person: 'Ana', ticket: 'KAN-1', usd: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, activeMs: 0 }
+    const add = (home, folder, ls) => { const { argv, stdin } = addTo(folder, ls); run(home, argv, stdin) }
+    add(ana, a, [l, l]); add(rui, r, [l]); add(ana, a, [{ ...l, tool: 'codex' }])
+    writeFileSync(join(made.path, sharedFile('Ana', AT, undefined, a.computer)), JSON.stringify(l))
+    add(ana, a, [l])
+    writeFileSync(join(made.path, `ana-2026-12.${a.computer}-MacBook.jsonl`), JSON.stringify(l))
+    writeFileSync(join(made.path, `ana-2026-12.${a.computer} (conflicted copy).jsonl`), JSON.stringify(l))
+    const read = readdirSync(made.path).filter(isSharedFile)
+    assert.deepEqual([read.length, read.flatMap(f => parseLines(readFileSync(join(made.path, f), 'utf8'))).length], [3, 4])
+
+    // The folder goes away halfway: what was written isn't sent again, the rest waits, and no stray folder appears.
+    const next = { ...l, at: AT + 40 * 86_400_000 }
+    let took = 0
+    const left = await deliver([l, l, next], 'folder', { ...none, append: async ls => { if (took) throw new Error('gone'); took += ls.length } })
+    assert.deepEqual([took, left], [2, [next]])
+    rmSync(made.path, { recursive: true })
+    assert.throws(() => add(ana, a, [l]))
+    assert.ok(!existsSync(made.path))
+  } finally { rmSync(tmp, { recursive: true, force: true }) }
+}
 console.log('core tests passed')

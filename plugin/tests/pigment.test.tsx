@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { modelLines, fromLines, activeFor, addPrompt, climbRatio, openSprintFrom, projectFrom, timeSpentText, duration, isLogStatus, jiraStarted, logOfferMs, summaryMarkdown, modelName, modelsText, paneTitle, viewFrom, personName, mayMoveBranch, claimsBranch, ticketFor, HOLD_MS, peopleFrom, peopleCost, worklogSeconds, emptyLedger, inDevelopment, isInside, liveFrom, lookText, NO_TICKET, signalsFor, sprintIssue, sprintRows, ticketFrom, timeFor, timeText, quietFrom, openQuiet, teamNow, silentTasks, silentText, silentNote, workingMs, SILENT_MS, resumePrompt } from '../core/lib'
+import { PICK_FOLDER } from '../core/folder'
 import { issuesFrom, jiraServerFrom, mcpJson } from '../core/jira'
 import { REMINDER_COMMAND, shareRequest, withPigment } from '../core/team'
 import { promptTitle } from '../hooks/claude'
@@ -46,7 +47,7 @@ test('task totals add up across sessions; the sprint lists its tickets', () => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type TestOn = Parameters<Extract<Parameters<typeof test>[1], (...args: any[]) => any>>[1]
 
-function engine(on: TestOn, branch: string | { name: string }, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; setup?: (argv: string[]) => { exitCode: number; stderr?: string }; git?: Record<string, { exitCode?: number; stdout: string }>; context?: { tokens: number; window: number; compactAt?: number }; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
+function engine(on: TestOn, branch: string | { name: string }, cost: { usd: number; percent: number }, files = new Map<string, string>(), posts: string[] = [], opts: { now?: number; fetch?: (url: string, body?: string) => unknown; runs?: { argv: string[]; stdin?: string }[]; run?: (argv: string[], stdin?: string) => { exitCode: number; stdout?: string } | undefined; setup?: (argv: string[]) => { exitCode: number; stderr?: string }; git?: Record<string, { exitCode?: number; stdout: string }>; context?: { tokens: number; window: number; compactAt?: number }; ownClock?: boolean; turns?: number; mcp?: { server: string; call: (tool: string, args: Record<string, unknown>) => unknown } } = {}) {
   const store = new Map<string, unknown>()
   on('env.get', (_, e) => ({ value: (e as unknown as { name: string }).name === 'HOME' ? '/home/t' : undefined }))
   on('fs.exists', (_, e) => { const p = (e as unknown as { path: string }).path; return { value: files.has(p) || [...files.keys()].some(k => k.startsWith(p + '/')) } })
@@ -92,6 +93,8 @@ function engine(on: TestOn, branch: string | { name: string }, cost: { usd: numb
   if (!opts.ownClock) on('clock.every', () => ({ value: undefined }))
   on('process.run', (_, e) => {
     const a = e as unknown as { argv: string[]; init?: { stdin?: string } }
+    const own = opts.run?.(a.argv, a.init?.stdin)
+    if (own) return { value: { exitCode: own.exitCode, stdout: own.stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     if (a.argv[0] === 'bash' && opts.setup) {
       const r = opts.setup(a.argv)
       return { value: { exitCode: r.exitCode, stdout: '', stderr: r.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -220,6 +223,107 @@ test('first run asks where to keep the numbers; "Just on this computer" writes t
   expect(Math.round(line.usd * 100)).toBe(30)
   expect('label' in line).toBe(false)
   expect(await ui.find({ type: 'Text', text: /Where should I keep the numbers/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+/** A computer with a shared folder: the scripts themselves are tried in core/test.mjs. */
+function sharedDrive(files: Map<string, string>, id = 'pigment-app-0a1b') {
+  const dir = `/drive/Team/${id}`
+  const drive = { isOn: true, picks: '/drive/Team/' as string | null, dir, id }
+  const put = () => { files.set(`${dir}/pigment.json`, '{}'); files.set(`/home/t/.pigment/folders/${id}.txt`, `${dir}\nabcdef\n`) }
+  const run = (argv: string[], stdin?: string) => {
+    if (argv[2] === PICK_FOLDER[2]) return drive.picks === null ? { exitCode: 3 } : { exitCode: 0, stdout: drive.picks + '\n' }
+    if (argv[6] === 'new' || argv[6] === 'find') {
+      if (argv[4]!.replace(/\/$/, '') !== '/drive/Team') return { exitCode: 0, stdout: 'other\n' }
+      put()
+      return { exitCode: 0, stdout: `ok\n${id}\n${dir}\n` }
+    }
+    if (argv[2]?.includes('cat >> ')) {
+      if (!files.has(`${argv[4]}/pigment.json`)) return { exitCode: 1 }
+      const path = `${argv[4]}/${argv[5]}`
+      files.set(path, (files.get(path) ?? '') + stdin)
+      return { exitCode: 0 }
+    }
+    return undefined
+  }
+  return { drive, run, put }
+}
+const linesOf = (text: string | undefined) => (text ?? '').trim().split('\n').filter(Boolean).map(l => JSON.parse(l) as { ticket: string; person: string; usd: number })
+
+test('"In a shared folder": the folder is chosen in a window, the project names it, and everyone adds up', { options: { person: 'Ana' } }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.UTC(2026, 11, 26, 10) })
+  const cost = { usd: 0, percent: 10 }
+  const files = new Map<string, string>()
+  const { drive, run } = sharedDrive(files)
+  engine(on, 'KAN-55-invite', cost, files, [], { run, ownClock: true })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'First' } as never)
+  cost.usd = 0.3
+  await $.turn.complete(finish)
+
+  const ui = await $.ui.mount({ ...pane('Pigment · Your work'), surface: 'desktop' })
+  await ui.press({ key: 'storage-folder' })
+  expect(await ui.find({ type: 'Text', text: /^Keep the numbers in a shared folder\?$/ })).toBeTruthy()
+  // Closing the window, or a computer with none, changes nothing.
+  for (const picks of ['', null]) {
+    drive.picks = picks
+    await ui.press({ key: 'folder-choose' })
+    await clock.advance(1)
+    expect(files.has('/work/app/.pigment/config.json')).toBe(false)
+  }
+  drive.picks = '/drive/Team/'
+  await ui.press({ key: 'folder-choose' })
+  await clock.advance(1)
+  expect(JSON.parse(files.get('/work/app/.pigment/config.json') ?? '{}')).toEqual({ version: 1, storage: 'folder', folder: drive.id })
+  const mine = [...files.keys()].find(k => k.startsWith(`${drive.dir}/ana-`))!
+  expect(mine).toMatch(/\/ana-\d{4}-\d{2}\.abcdef\.jsonl$/)
+  expect(linesOf(files.get(mine)).map(l => [l.ticket, l.person, Math.round(l.usd * 100)])).toEqual([['KAN-55', 'Ana', 30]])
+  expect([...files.keys()].some(k => k.startsWith('/work/app/.pigment/') && k.endsWith('.jsonl'))).toBe(false)
+  expect(await ui.find({ type: 'Text', text: /shared folder/ })).toBeFalsy()
+
+  // Rui works in Codex on another computer; a copy the sync made beside a file isn't counted twice.
+  const rui = JSON.stringify({ at: (JSON.parse(files.get(mine)!) as { at: number }).at, session: 'r', person: 'Rui', ticket: 'KAN-55', usd: 5, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, activeMs: 0, tool: 'codex' }) + '\n'
+  files.set(`${drive.dir}/rui-1970-01.012345.codex.jsonl`, rui)
+  files.set(`${drive.dir}/rui-1970-01.012345.codex-MacBook.jsonl`, rui)
+  await $.command.run({ command: 'pigment', args: 'manager' } as never)
+  await clock.advance(1)
+  expect(await ui.find({ type: 'Text', text: /counted in the shared folder\./ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^\$5\.30$/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('a teammate is asked where the shared folder is; while it is away the numbers wait', { options: { person: 'Rui' } }, async ($, on) => {
+  const clock = mock.clock(on, { now: Date.UTC(2026, 11, 26, 10) })
+  const cost = { usd: 0, percent: 10 }
+  const id = 'pigment-app-0a1b'
+  const files = new Map([['/work/app/.pigment/config.json', JSON.stringify({ version: 1, storage: 'folder', folder: id })]])
+  const { drive, run } = sharedDrive(files, id)
+  engine(on, 'KAN-60-list', cost, files, [], { run, ownClock: true })
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  const turn = async (usd: number) => { await $.prompt.submit({ text: 'Go' } as never); cost.usd = usd; await $.turn.complete(finish) }
+  await turn(0.2)
+  const ui = await $.ui.mount({ ...pane('Pigment · Your work'), surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Where is your team's shared folder\?$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /it has pigment-app-0a1b inside/ })).toBeTruthy()
+  // Put away, the way back is /pigment folder; a folder that isn't it is refused.
+  await ui.press({ key: 'storage-later' })
+  expect(await ui.find({ type: 'Text', text: /^1 waiting to reach the shared folder/ })).toBeTruthy()
+  await $.command.run({ command: 'pigment', args: 'folder /drive/Other' } as never)
+  await clock.advance(1)
+  expect([...files.keys()].some(k => k.startsWith('/drive/'))).toBe(false)
+  await $.command.run({ command: 'pigment', args: 'folder /drive/Team' } as never)
+  await clock.advance(1)
+  const mine = () => linesOf(files.get([...files.keys()].find(k => k.startsWith(`${drive.dir}/rui-`)) ?? ''))
+  expect(mine().length).toBe(1)
+
+  files.delete(`${drive.dir}/pigment.json`)
+  await turn(0.5)
+  expect(mine().length).toBe(1)
+  expect(await ui.find({ type: 'Text', text: /^1 waiting to reach the shared folder/ })).toBeTruthy()
+  files.set(`${drive.dir}/pigment.json`, '{}')
+  await turn(0.9)
+  expect(mine().map(l => Math.round(l.usd * 100))).toEqual([20, 30, 40])
+  expect(await ui.find({ type: 'Text', text: /waiting to reach/ })).toBeFalsy()
   await ui.unmount()
 })
 
