@@ -1,7 +1,7 @@
 // Run: node plugin/codex/test.mjs — the Codex client as Codex runs it: the real hook and panel, a throwaway home and
 // project, and the team server's own code over an in-memory database. Nothing leaves this computer.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -666,9 +666,17 @@ async function withATeamServer() {
   } finally { server.close() }
 }
 
+let failed
 try {
   await parts[only]()
   // Not one word of a prompt or an answer, anywhere.
   for (const f of files(tmp)) assert.ok(!readFileSync(f, 'utf8').includes(SECRET), f)
   assert.ok(!files(tmp).some(f => /\.(tmp|lock)$/.test(f)))
-} finally { rmSync(tmp, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 }) } // Windows waits for the last program to leave
+} catch (err) { failed = err }
+// Windows keeps a folder while a program is still in it, so one left running shows here.
+try { rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) } catch (err) {
+  failed ??= err
+  const left = spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | Where-Object { $_.Name -match "node|cmd|git|codex|powershell|conhost" } | ForEach-Object { "$($_.ProcessId) of $($_.ParentProcessId): $($_.CommandLine)" }'], { encoding: 'utf8' })
+  console.error(`${only}: still running\n${left.stdout}`)
+}
+if (failed) { console.error(`${only}:`, failed); process.exit(1) }
