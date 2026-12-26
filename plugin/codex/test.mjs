@@ -351,7 +351,7 @@ async function oneChat() {
   v = await p.until('written', x => x.busy.length === 0 && x.chat.handoff)
   const note = join(app, v.chat.handoff)
   assert.equal(readFileSync(note, 'utf8'), 'The note.\n')
-  assert.ok(copied().includes(note))
+  assert.ok(copied().replaceAll("\\", "/").includes(note))
   assert.equal(git(app, 'status', '--porcelain', '--untracked-files=all').includes('handoffs'), false)
   assert.ok(Number(v.chat.usd.slice(1)) > spent)
   assert.ok(asked().some(l => l.startsWith('thread/fork ') && l.includes('"ephemeral":true') && l.includes('"features.hooks":false') && l.includes('read-only')))
