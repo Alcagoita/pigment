@@ -4,7 +4,7 @@ Read by every AI tool working in this repository. `CLAUDE.md` imports this file,
 
 ## What this is
 
-**Pigment** is a Claude Code mod that shows, beside the chat, what AI work costs: each prompt, each task, each session, and for whoever runs the sprint, the sprint by task, who is working now and the time worked on each task. *How much paint went into each stroke.* It was written by Olegário Nascimento (Tech Lead and Engineering Manager), as the optional companion to [Brush Frame](https://github.com/Alcagoita/brush-frame).
+**Pigment** shows, beside the chat, what AI work costs. It is a Claude Code mod and a Codex plugin over one core and one set of numbers: each prompt, each task, each session, and for whoever runs the sprint, the sprint by task, who is working now and the time worked on each task. *How much paint went into each stroke.* It was written by Olegário Nascimento (Tech Lead and Engineering Manager), as the optional companion to [Brush Frame](https://github.com/Alcagoita/brush-frame).
 
 Two views, picked in `/config` (**View**):
 
@@ -19,10 +19,16 @@ Two views, picked in `/config` (**View**):
 | `plugin/core/` | What every tool shares: pure, with no `$` and no tool's own import, so plain Node runs it |
 | `plugin/core/lib.ts` | Costs, worked time, signals, where the numbers go and how they're sent, Jira parsing, summaries (tested directly) |
 | `plugin/core/types.ts` | The numbers' types (from `plugin/types/index.d.ts`), and `Tool`: where the work was done |
-| `plugin/hooks/claude.ts` | Pure helpers only Claude Code needs: its settings file, its Jira connector, who sent a prompt |
+| `plugin/core/port.ts` | What the shared work needs from a tool (`Port`: files, clock, server, Jira) and what it knows of the project (`Desk`) |
+| `plugin/core/jira.ts`, `plugin/core/sprint.ts` | Jira and logging time; the sprint view's numbers, making and saving reports, a sprint that ended |
+| `plugin/core/team.ts` | How a project offers Pigment to its team, in Claude Code and in Codex |
+| `plugin/hooks/claude.ts` | What only Claude Code needs: who sent a prompt |
 | `plugin/core/report.ts` | The reports' numbers: which sprint or month, when its money counts, per-person figures (pure, tested directly) |
 | `plugin/report/` | The report pages: `sprint.html` (a sprint or a month), `people.html` and `evolution.html` (the last sprints side by side, for the team or a tab per developer), self-contained, filled with data as JSON. `brand.css` is the look they share (Brush's paper, amber and Geist, font included), put into each page when it's filled. No names in `sprint.html`'s data or the team's evolution |
-| `plugin/hooks/figures.ts` | The pixel figures (manager, developer) as SVG and terminal cells |
+| `plugin/codex/` | The Codex client, run by plain Node: `hook.mjs` notes each request's tokens (`events.mjs`), `count.mjs` turns them into prompts with a cost (pure), `store.mjs` keeps and sends them, `desk.mjs` answers the core's port and holds the sprint, reports, Jira offer and team files, `app.mjs` asks Codex itself (its app-server: Jira tools, a quiet copy of the chat, prompt titles), `panel.mjs`, `view.mjs` and `panel.html` are both views beside a chat, `skills/pigment/` is `$pigment`, `run.sh` finds Node |
+| `plugin/codex/prices.json` | OpenAI's list prices, with where and when they were read: Codex gives tokens, never a price |
+| `plugin/.codex-plugin/plugin.json` | The Codex manifest; same version as the Claude Code one |
+| `plugin/core/figures.ts` | The pixel figures (manager, developer) as SVG and terminal cells |
 | `plugin/types/index.d.ts` | The state contract (`Work`, `Sprint`, `TaskCost`, …) |
 | `plugin/tests/pigment.test.tsx` | Tests for both views and every flow |
 | `plugin/.claude-plugin/plugin.json` | The manifest, version and `/config` settings |
@@ -39,9 +45,11 @@ Two views, picked in `/config` (**View**):
 ## Rules
 
 - **Only numbers are stored**: ticket, session, display name, cost, tokens, time. Never prompts, answers or code.
-- **One core, whichever tool.** What both Claude Code and Codex need goes in `plugin/core/`; its files import only each other's types. Every line and every prompt sent names its `tool`, and each tool writes its own local file.
+- **One core, whichever tool.** What both Claude Code and Codex need goes in `plugin/core/`; its files import only each other. Work that needs a clock, files, Jira or a server (reports, the sprint, logging time) is written once against `core/port.ts`, and each tool answers that port. A feature goes in both tools. Every line and every prompt sent names its `tool`, and each tool writes its own local file.
+- **The Codex hook is given prompts and answers and keeps neither.** Anything it writes goes through `note` in `events.mjs`; it prints nothing, because Codex would hand that to the model.
+- **A key belongs to one server.** The project's file names the server, so a key is found by the server's whole address (`keyPath`) and sent nowhere else until the person says so. The same for the Jira login.
 - **Never see or print a key.** The team key lives in secure storage or `~/.pigment/keys/`; nothing reads it into a log, a toast or the chat.
-- **Every change goes through a pull request into `main`**; merges happen only on the author's word. Bump `version` in `plugin.json` for each release.
+- **Every change goes through a pull request into `main`**; merges happen only on the author's word. Bump `version` in both `plugin.json` files for each release.
 - **The pane follows the drawing in `assets/views-*.svg`:** one surface split by thin lines, a figure on the right of each label, Worth a look in a soft amber box, bars in the task rows.
 - **Voice:** calm and plain; the mod speaks in the first person. It never claims more than it measured: costs are local estimates at list price, and every picture of example numbers says so.
 - **Write mods the engine's way:** functions that receive `$` are top-level; a press must return fast, so long work goes through `$.clock.after`.
@@ -52,5 +60,6 @@ Two views, picked in `/config` (**View**):
 - `claude plugin validate plugin`
 - Type-check with the generated `plugin/tsconfig.json` (`tsc -p plugin`)
 - `node plugin/core/test.mjs` when `plugin/core/` changes (Node 22.18 or later)
+- `node plugin/codex/test.mjs` when `plugin/codex/` or `plugin/core/` changes; a new OpenAI model needs its price in `prices.json`
 - `node plugin/server/test.mjs` when `plugin/server/` changes
-- Pane changes: look at both views in the desktop app, light and dark
+- Pane changes: look at both views in the desktop app, light and dark; for Codex, the panel in the ChatGPT app

@@ -1,6 +1,6 @@
 // The core: what Pigment counts and how it says it, whichever tool the work was done in.
-// Pure, and free of any tool: no `$`, no Claude Code or Codex import. Files here import each other's types only,
-// so plain Node runs them as they are (core/test.mjs holds that).
+// Pure, and free of any tool: no `$`, no Claude Code or Codex import. Files here import only each
+// other, so plain Node runs them as they are (core/test.mjs holds that).
 import type { Ledger, LiveSession, PersonCost, PersonTask, PromptCost, Signal, TaskCost, Tool } from './types'
 
 export const NO_TICKET = 'No ticket'
@@ -206,8 +206,10 @@ export function addPrompt(l: Ledger, row: PromptCost, session: string, person: s
   }
 }
 
-/** "Opus 5.5" from claude-opus-5-5 (a date or a [1m] after it is left out); any other id as it is. */
+/** "Opus 5.5" from claude-opus-5-5 (a date or a [1m] after it is left out), "GPT-6.3 Astra" from gpt-6.3-astra; any other id as it is. */
 export function modelName(id: string): string {
+  const gpt = /^gpt-(\d+(?:\.\d+)?)((?:-[a-z]+)*)(?:-\d{4}-\d{2}-\d{2})?$/.exec(id)
+  if (gpt) return `GPT-${gpt[1]}${gpt[2]!.replace(/-([a-z])/g, (_, c: string) => ' ' + c.toUpperCase())}`
   const m = /(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?=$|[-@\[])/i.exec(id)
   if (!m) return id
   const family = m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1).toLowerCase()
@@ -768,11 +770,17 @@ export function teamNow(live: LiveSession[]): TeamMember[] {
   }).sort((a, b) => a.person.localeCompare(b.person))
 }
 
-/** The key file's name for a server: `pigment-brush` from https://pigment-brush.<account>.workers.dev. */
+/**
+ * The key file's name for a server: its whole address, `pigment-brush.<account>.workers.dev`. A project's file says
+ * which server to use, so a key must never be found by part of a name: a look-alike server would be sent it.
+ * Empty for an address a key can't safely go to: anything but https, except on this computer.
+ */
 export function keyNameFrom(serverUrl: string): string {
   try {
-    const host = new URL(serverUrl).hostname
-    return host.split('.')[0]?.replace(/[^a-z0-9-]/gi, '') ?? ''
+    const u = new URL(serverUrl)
+    const isHere = u.hostname === 'localhost' || u.hostname === '127.0.0.1'
+    if (u.protocol !== 'https:' && !(isHere && u.protocol === 'http:')) return ''
+    return u.host.toLowerCase().replace(/[^a-z0-9.-]/g, '_')
   } catch {
     return ''
   }
@@ -784,8 +792,48 @@ export function keyPath(home: string | undefined, serverUrl: string): string | n
   return home && name ? `${home}/.pigment/keys/${name}.txt` : null
 }
 
+/**
+ * Where versions before 0.24.0 kept it: under the first part of the address only, so the file doesn't say which
+ * server it's for. Used once the person says this server is the one.
+ */
+export function oldKeyPath(home: string | undefined, serverUrl: string): string | null {
+  const name = keyNameFrom(serverUrl).split('.')[0]?.replace(/[^a-z0-9-]/g, '')
+  return home && name ? `${home}/.pigment/keys/${name}.txt` : null
+}
+
 /** A pasted team key: trimmed, no spaces inside, long enough to be one. */
 export function cleanKey(text: string): string | null {
   const k = text.trim()
   return k.length >= 16 && !/\s/.test(k) ? k : null
+}
+
+/** The row's time in whole hours: "3h", "5h of 6h", "under 1h". */
+export function hoursText(t: TaskCost, now: number): string {
+  const time = timeFor(t, now)
+  if (!time) return ''
+  const h = (ms: number) => (ms < 3_600_000 ? 'under 1h' : `${Math.round(ms / 3_600_000)}h`)
+  if (!time.isOpen) return `${h(time.elapsedMs)}, done`
+  return t.estimateMs ? `${h(time.elapsedMs)} of ${h(t.estimateMs)}` : h(time.elapsedMs)
+}
+
+/** What a handoff holds, whichever tool writes it. */
+export const HANDOFF_NOTE = `## Working on — the task in progress right now: its ticket, its goal, what "done" means
+## Where it stands — what's finished in that task and what's half-done
+## Carry on with — the very next action in that task
+## Also open in this session — every other open topic, one bullet each: what it is, where it stands, decisions already made, and what it waits on (the person, a review, another task). These are not to be started on their own.
+## Decisions and rules to keep — what the person decided or asked for, so it isn't asked again
+## Where things are — repositories, branches, pull requests, tickets, links and files, with their state
+Leave out: finished topics with nothing left to do, and any key, token or password.`
+
+/** What the conversation is asked for when the person presses Optimize now. */
+export function handoffPrompt(word: 'session' | 'chat'): string {
+  return `Write a handoff so this ${word} can be resumed in a new one with nothing lost. The new ${word} starts with only this note.
+Markdown, up to 700 words, only facts from this conversation, no tools:
+${HANDOFF_NOTE}
+Answer with the note alone.`
+}
+
+/** What the person pastes as the first message of a new session: a pointer to the saved summary, not the summary itself. */
+export function resumePrompt(path: string): string {
+  return `Let's pick up where we left off. Everything is in ${path}: read it and carry on with the work in progress. The other open topics can wait until I bring them up.`
 }

@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Pigment</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#181817);--ink:light-dark(#1a1a18,#f6f5f2);--mute:light-dark(#6b675e,#a3a39b);--line:light-dark(#e2dfd5,#31312e);--track:light-dark(#ebe8df,#31312e);--say:light-dark(#94591a,#e8a86a);--soft:light-dark(#d9a672,#8c6946)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;padding:20px;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+main{max-width:520px;margin:auto}
+[hidden]{display:none!important}
+header{display:flex;align-items:center;gap:14px;padding-bottom:14px}
+header svg{flex:none}
+h1{font-size:17px;font-weight:600;margin:0}
+h2{font-size:14px;font-weight:500;color:var(--mute);margin:0 0 10px}
+p{margin:0}
+section{border-top:1px solid var(--line);padding:16px 0}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.row>:first-child{color:var(--mute)}
+.fig{font-size:22px;font-weight:600;letter-spacing:-.01em}
+.note{color:var(--mute);font-size:13px}
+.small{color:var(--mute);font-size:12px}
+.parts{margin-top:10px;font-size:13px}
+.track{height:8px;border-radius:4px;background:var(--track);margin:8px 0 6px;overflow:hidden}
+.track i{display:block;height:100%;border-radius:4px;background:#e8a86a}
+.warn{color:var(--say);font-weight:600;margin-top:8px}
+button{font:inherit;font-weight:600;color:var(--ink);background:none;border:1px solid var(--line);border-radius:10px;min-height:40px;padding:0 14px;cursor:pointer}
+button.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.wide{width:100%;margin-top:14px}
+button.link{border:0;padding:0;min-height:28px;font-weight:500;color:var(--mute);text-decoration:underline;text-underline-offset:3px}
+button:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:2px solid var(--say);outline-offset:2px}
+.center{text-align:center;margin-top:8px}
+.card{border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px;display:grid;gap:10px}
+.card b{font-weight:600}
+.cards:empty{display:none}
+#empty{padding-bottom:16px}
+.card.amber{border-color:var(--soft)}
+.card>b:first-child{font-size:14px}
+.card>p{color:var(--mute);font-size:13px}
+.card.amber>b:first-child{color:var(--ink)}
+.card>.look{color:var(--say);font-weight:600}
+.stack{display:grid;gap:10px}
+.stack>.card{margin:0}
+.fig-below{margin-top:14px}
+.stack:empty{display:none}
+.stack>.link{justify-self:start}
+.buttons{display:flex;gap:8px;flex-wrap:wrap}
+.track.thin{height:6px;margin:0;flex:1}
+.track.plain i{background:light-dark(#a9a59b,#77756e)}
+.item{display:flex;align-items:center;justify-content:space-between;gap:14px;font-size:13px}
+.item>:first-child{flex:none;max-width:70%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.item>:last-child{flex:none;color:var(--mute);font-weight:500}
+.item.look>*{color:var(--ink)!important;font-weight:600}
+.item.words>:first-child{flex:1 1 auto;max-width:none}
+.mono{font-family:ui-monospace,Menlo,monospace}
+.people{display:flex;flex-wrap:wrap;gap:18px}
+.people>div{display:flex;gap:10px;align-items:center}
+.people b{display:block;font-weight:600}
+form{display:grid;gap:12px;margin-top:12px}
+label{display:grid;gap:4px;font-size:13px;font-weight:500}
+label span{font-weight:400;color:var(--mute);font-size:12px}
+input,select{font:inherit;width:100%;min-height:40px;padding:0 12px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px}
+.ask{display:flex;gap:8px}
+.ask input{flex:1}
+</style>
+</head>
+<body>
+<main>
+<header><span data-art="developer"><!--DEVELOPER--></span><span data-art="manager" hidden><!--MANAGER--></span><h1 id="title">Your work</h1></header>
+<p id="said" class="card" role="status" hidden></p>
+<div id="empty" class="note" hidden></div>
+<div id="cards" class="cards"></div>
+<div id="view"></div>
+<section class="small" id="foot"></section>
+<section id="settings" hidden>
+  <button class="link" id="open-settings" aria-expanded="false">Settings</button>
+  <form id="form" hidden>
+    <label>View<select name="role"><option value="developer">Developer</option><option value="manager">Manager</option></select><span>Developer: your prompts, task and chat. Manager: the sprint by task and who is working now.</span></label>
+    <label>Your name<input name="person" autocomplete="off"><span>How you appear to the team. Empty: the name in your git settings.</span></label>
+    <label>Project folder<input name="projectFolder" autocomplete="off" spellcheck="false"><span>Count only chats inside this folder, by its full path. Empty counts every project.</span></label>
+    <label>Log time at status<input name="logOnStatus" placeholder="Testing" autocomplete="off"><span>When your task reaches this Jira status, I offer to log your worked time. Done always counts too.</span></label>
+    <label>Team server<input name="serverUrl" placeholder="https://" autocomplete="off" spellcheck="false"><span>Only for projects without .pigment/config.json, which normally has the address.</span></label>
+    <p class="note">Jira comes from the connection you're signed in to in Codex, with nothing to set. The rest is only for when there is none.</p>
+    <label>Jira site<input name="jiraSite" placeholder="yourteam.atlassian.net" autocomplete="off" spellcheck="false"></label>
+    <label>Jira project key<input name="jiraProject" placeholder="KAN" autocomplete="off" spellcheck="false"><span>Usually not needed: I take it from the branch's ticket.</span></label>
+    <label>Jira email<input name="jiraEmail" autocomplete="off" spellcheck="false"></label>
+    <div class="buttons"><button type="button" data-press="jira-token" id="token">Use the Jira token I copied</button><button type="button" data-press="jira-token-forget" id="forget">Forget the token</button></div>
+    <button class="main" type="submit">Save</button>
+  </form>
+</section>
+</main>
+<template id="small"><!--SMALL--></template>
+<script>
+const $ = id => document.getElementById(id)
+const show = (id, on) => { $(id).hidden = !on }
+let next = 0, seen = null, asked = 0
+const waiting = new Map(), open = new Set(), turned = new Map()
+const post = m => parent.postMessage({ jsonrpc: '2.0', ...m }, '*')
+const ask = (method, params) => new Promise((ok, no) => { const id = ++next; waiting.set(id, { ok, no }); post({ id, method, params }) })
+const tell = s => { $('said').textContent = s; show('said', !!s); clearTimeout(tell.t); if (s) tell.t = setTimeout(() => show('said', false), 12000) }
+
+// Everything is put in as text, never as HTML: names, titles and prompts come from people and from Jira.
+function el(tag, attrs, ...inside) {
+  const e = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== false && v !== null) e.setAttribute(k, v === true ? '' : v)
+  e.append(...inside.flat(9).filter(x => x !== null && x !== undefined && x !== false && x !== ''))
+  return e
+}
+const p = (text, cls) => text && el('p', { class: cls }, text)
+const row = (a, b) => el('div', { class: 'row' }, el('span', {}, a), el('span', {}, b))
+const figure = (label, value, ...notes) => el('div', {}, el('div', { class: 'row' }, el('span', {}, label), el('span', { class: 'fig' }, value)), notes.flat().map(n => p(n, 'note')))
+function bar(share, alt, cls) {
+  const fill = el('i')
+  fill.style.width = Math.round(Math.max(0, Math.min(1, share)) * 100) + '%'
+  return el('div', { class: `track ${cls || ''}`, role: 'img', 'aria-label': alt }, fill)
+}
+const press = (label, name, more) => el('button', { type: 'button', 'data-press': name, ...more }, label)
+const item = (left, right, o = {}) => el('div', {},
+  el('div', { class: ['item', o.isLook && 'look', o.isWords && 'words'].filter(Boolean).join(' ') }, el('span', { class: o.isMono && 'mono', title: o.isWords && left }, left), o.bar, el('span', {}, right)), p(o.note, 'small'))
+/** Rows one per item; past the first three, a button shows the rest. */
+function fold(key, rows) {
+  const isOpen = open.has(key)
+  return el('div', { class: 'stack' }, isOpen ? rows : rows.slice(0, 3),
+    rows.length > 3 && el('button', { type: 'button', class: 'link', 'data-fold': key, 'aria-expanded': String(isOpen) }, isOpen ? 'Show fewer' : `Show ${rows.length - 3} more`))
+}
+const section = (title, ...inside) => el('section', {}, title && el('h2', {}, title), inside)
+
+const day = d => d.toDateString()
+function when(at) {
+  const d = new Date(at), time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return day(d) === day(new Date()) ? time : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ', ' + time
+}
+
+const card = c => el('div', { class: `card${c.isAmber ? ' amber' : ''}`, 'data-id': c.id }, el('b', {}, c.title), c.lines.map(l => p(l)),
+  c.buttons.length > 0 && el('div', { class: 'buttons' }, c.buttons.map(b => el('button', { type: 'button', class: b.isMain && 'main', 'data-press': b.press, 'data-turn': b.turnTo, 'data-from': c.id, 'data-busy': b.busy }, b.label))))
+/** "In my cloud" and its Back turn one card over to the other. */
+const isUp = c => (turned.has(c.id) ? turned.get(c.id) : !c.isBehind)
+
+function thisChat(v) {
+  const c = v.chat, isBusy = v.busy.includes('optimize')
+  return section('',
+    figure('This chat', c.usd),
+    c.full !== undefined && bar(c.full / 100, c.fill),
+    p([c.fill, c.prompts].filter(Boolean).join(' · '), 'note'),
+    p(c.climb, 'fig-below'),
+    c.warnings.map(w => p(w, 'warn')),
+    c.canSnooze && press('Not now', 'snooze', { class: 'link' }),
+    press(isBusy ? 'Writing…' : 'Optimize now', 'optimize', { class: 'main wide', disabled: isBusy }),
+    p(`A short summary to carry on in a fresh chat${c.handoff ? ` · last one: ${c.handoff}` : ''}`, 'small center'))
+}
+
+function yourWork(v) {
+  const t = v.task
+  return [
+    section('', figure(v.prompt && v.prompt.isRunning ? 'This prompt, so far' : 'This prompt', v.prompt ? v.prompt.usd : '—', v.prompt ? v.prompt.note : '')),
+    section('', figure(t.label, t.usd, t.note),
+      v.held && [p(v.held.isKeeping
+        ? `The branch here moved to ${v.held.ticket} while another chat was working in this folder, so I'm keeping this one where it was.`
+        : `Another chat is open in this folder, so I can't tell whose ${v.held.ticket} is and I'm keeping this one apart.`, 'note fig-below'), press(`This chat is on ${v.held.ticket}`, 'claim', { class: 'wide' })]),
+    t.parts.length > 0 && section('', el('div', { class: 'stack' }, t.parts.map(([a, b]) => item(a, b)))),
+    thisChat(v),
+    v.earlier.length > 0 && section('Earlier prompts', fold('prompts', v.earlier.map(e => item(e.words || `Prompt ${e.n}`, e.usd, { isWords: true, note: [when(e.at), e.ticket].filter(Boolean).join(' · ') })))),
+  ]
+}
+
+function theSprint(v) {
+  const s = v.sprint
+  if (!s) return [p('Gathering the sprint…', 'note')]
+  const isBusy = v.busy.includes('report')
+  const make = (label, words) => press(label, 'report', { 'data-value': words, disabled: isBusy })
+  return [
+    section('The team now',
+      s.team.length === 0 ? p('Nobody is working right now.', 'note')
+        : el('div', { class: 'people' }, s.team.map(d => el('div', {}, $('small').content.cloneNode(true), el('span', {}, el('b', {}, d.who), p(d.tickets, 'small mono'), p(d.model, 'small'))))),
+      s.silent && el('div', { class: 'stack', style: 'margin-top:14px' }, p(s.silent.lead), s.silent.rows.length > 0 && fold('silent', s.silent.rows.map(r => p(r))), p(s.silent.caption, 'small'))),
+    section('', figure(s.label, s.usd, s.models),
+      el('div', { class: 'stack fig-below' },
+        v.cards.filter(c => c.isInSprint).map(card),
+        (s.look || s.quiet.length > 0) && el('div', { class: 'card amber' }, p('Worth a look', 'look'), s.look && el('span', {}, s.look),
+          s.quiet.length > 0 && [fold('quiet', s.quiet.map(q => el('span', {}, q))), el('span', { class: 'small' }, 'A quiet chat can mean someone is stuck, waiting on an answer, or simply away.')]))),
+    section('In development', s.doing.length === 0 ? p('Nothing in development right now.', 'note')
+      : fold('doing', s.doing.map(d => item(d.ticket, d.text, { note: d.note, isMono: true, isLook: d.isLook, bar: bar(d.share, `${d.ticket}: ${d.text}`, d.isLook ? 'thin' : 'thin plain') })))),
+    s.tasks.length > 0 && section('By task', fold('tasks', s.tasks.map(t => item(t.ticket, t.usd, { isMono: true, note: t.note })))),
+    s.live.length > 0 && section(s.liveTitle, fold('live', s.live.map(l => item(l.ticket, l.usd, { isMono: true, note: l.note })))),
+    thisChat(v),
+    section('Reports', el('div', { class: 'stack' },
+      el('div', { class: 'buttons' },
+        s.name && make(s.name, 'sprint'), v.hasJira && make('Last sprint', 'sprint last'), make('This month', 'month'),
+        make('By person', s.name ? 'sprint people' : 'month people'), v.hasJira && make('Evolution', 'evolution'), v.hasJira && make('Evolution by developer', 'evolution people')),
+      p(isBusy ? 'Putting the report together…' : 'Any sprint, any time: write $pigment sprint 23 in the chat, or $pigment sprint 23 people.', 'small'))),
+    v.hasKey && section('', press('Copy the team key', 'key-copy')),
+  ]
+}
+
+function foot(v) {
+  const s = v.role === 'manager' && v.sprint
+  return [
+    s && p(s.foot),
+    s && p("Time is worked time: each prompt, plus reading and thinking between prompts. Pauses over 15 minutes don't count."),
+    v.storage === 'cloud' && v.waiting > 0 && p(`${v.waiting} waiting to reach the team server. I'll keep trying.`),
+    v.unknown.length > 0 && p(`I don't have a price for ${v.unknown.join(', ')}, so its part counts as $0.00. An update of Pigment may bring it.`),
+    p("An estimate at list price, at Standard speed. On a plan, it's what it would cost, not what you pay."),
+  ].filter(Boolean)
+}
+
+let drawn = ''
+function draw(v, isForced) {
+  if (!v) return
+  seen = v
+  // Drawn again only when something changed, so a button never moves under the pointer and keeps its focus.
+  const now = JSON.stringify(v)
+  if (now === drawn && !isForced) return
+  drawn = now
+  const at = document.activeElement, keep = at && at.dataset && (at.dataset.press || at.dataset.fold) ? [at.dataset.press, at.dataset.value, at.dataset.fold] : null
+  const isManager = v.role === 'manager'
+  show('empty', !v.isCounted); show('foot', v.isCounted); show('settings', true)
+  $('empty').textContent = v.outside ? `This chat is outside ${v.outside}, so I'm not counting it.`
+    : "Nothing counted in this chat yet. I start with the next prompt you send. If I stay quiet, Codex may be waiting for you to approve Pigment's hooks, in Settings, under Hooks."
+  $('title').textContent = v.title || 'Pigment'
+  for (const a of document.querySelectorAll('[data-art]')) a.hidden = a.dataset.art !== (isManager ? 'manager' : 'developer')
+  $('cards').replaceChildren(...(v.cards || []).filter(c => isUp(c) && !(isManager && c.isInSprint)).map(card))
+  $('view').replaceChildren(...(v.isCounted ? (isManager ? theSprint(v) : yourWork(v)).filter(Boolean) : []))
+  $('foot').replaceChildren(...(v.isCounted ? foot(v) : []))
+  show('forget', v.settings.hasToken); $('token').textContent = v.settings.hasToken ? 'Use another Jira token I copied' : 'Use the Jira token I copied'
+  if (keep) { const b = [...document.querySelectorAll('button')].find(b => b.dataset.press === keep[0] && b.dataset.value === keep[1] && b.dataset.fold === keep[2]); if (b) b.focus({ preventScroll: true }) }
+}
+function fillForm() { for (const f of $('form').elements) if (f.name) f.value = seen.settings[f.name] || '' }
+
+async function call(name, args) {
+  const n = ++asked
+  const r = await ask('tools/call', { name, arguments: args || {} })
+  const v = (r && r.structuredContent) || {}
+  if (v.said) tell(v.said)
+  // An answer that was overtaken by a later one is old news.
+  if (n === asked && r && r.structuredContent) { delete v.said; draw(v) }
+  return v
+}
+let isLooking = false
+async function refresh() {
+  if (document.hidden || isLooking) return
+  isLooking = true
+  try { await call('pigment') } catch { /* the next look */ }
+  isLooking = false
+}
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return
+  if (b.id === 'open-settings') { const on = $('form').hidden; if (on) fillForm(); show('form', on); b.setAttribute('aria-expanded', String(on)); return }
+  if (b.dataset.fold) { open.has(b.dataset.fold) ? open.delete(b.dataset.fold) : open.add(b.dataset.fold); return draw(seen, true) }
+  if (b.dataset.turn) { turned.set(b.dataset.from, false); turned.set(b.dataset.turn, true); return draw(seen, true) }
+  if (!b.dataset.press) return
+  b.disabled = true
+  if (b.dataset.busy) b.textContent = b.dataset.busy
+  try { await call('pigment_press', { button: b.dataset.press, ...(b.dataset.value ? { value: b.dataset.value } : {}) }) } catch { tell("That didn't work just now. Nothing changed; try again in a moment.") }
+  b.disabled = false
+  draw(seen, true)
+})
+$('form').addEventListener('submit', async e => {
+  e.preventDefault()
+  const settings = Object.fromEntries([...new FormData(e.target)].map(([k, v]) => [k, String(v)]))
+  try { await call('pigment_press', { button: 'settings', settings }); show('form', false); $('open-settings').setAttribute('aria-expanded', 'false') } catch { tell("I couldn't save that just now. Try again in a moment.") }
+})
+
+const theme = c => { if (c && c.theme) document.documentElement.style.colorScheme = c.theme }
+addEventListener('message', e => {
+  const m = e.data
+  if (e.source !== parent || !m || m.jsonrpc !== '2.0') return
+  if (m.id !== undefined && !m.method) { const w = waiting.get(m.id); waiting.delete(m.id); if (w) m.error ? w.no(m.error) : w.ok(m.result); return }
+  if (m.method === 'ui/notifications/tool-result') draw(m.params && m.params.structuredContent)
+  else if (m.method === 'ui/notifications/host-context-changed') theme(m.params)
+  else if (m.id !== undefined) post({ id: m.id, result: {} })
+})
+document.addEventListener('visibilitychange', refresh)
+ask('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'pigment', version: '1' }, appCapabilities: { availableDisplayModes: ['fullscreen'] } }).then(r => {
+  theme(r && r.hostContext)
+  post({ method: 'ui/notifications/initialized', params: {} })
+  refresh(); setInterval(refresh, 5000)
+})
+</script>
+</body>
+</html>
