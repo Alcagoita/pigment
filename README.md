@@ -31,19 +31,24 @@ Pigment needs Claude Code 2.1.330 or later. An older one stops the install with 
 
 ### In Codex
 
-For Codex in the ChatGPT desktop app on a Mac:
+For Codex in the ChatGPT desktop app, the same steps on a Mac, Windows and Linux:
 
-1. In a terminal, add Pigment:
-   ```bash
-   /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex plugin marketplace add Alcagoita/pigment
-   ```
-   ```bash
-   /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex plugin add pigment@pigment
-   ```
-2. Quit ChatGPT and open it again.
-3. Approve Pigment's hooks in **Settings**, under **Hooks**. Codex runs nothing of Pigment's until you do, and asks again after an update.
+1. Open **Plugins**, press **Add** and choose **Add a marketplace**. In **Source**, write `Alcagoita/pigment`.
+2. Find **Pigment** in that marketplace and install it.
+3. Quit ChatGPT and open it again.
+4. Approve Pigment's hooks in **Settings**, under **Hooks**. Codex runs nothing of Pigment's until you do, and asks again after an update.
 
-Then open **Pigment** beside a chat. There is nothing else to install: Pigment runs on the Node.js the app brings.
+If you use the `codex` command, the first two are `codex plugin marketplace add Alcagoita/pigment` and `codex plugin add pigment@pigment`.
+
+What each system needs:
+
+| | |
+|---|---|
+| **Mac** | Nothing else |
+| **Windows** | [Git for Windows](https://git-scm.com/downloads/win), if you don't have Git yet |
+| **Linux** | Git, and `wl-clipboard` or `xclip` for the buttons that copy: `sudo apt install git wl-clipboard`. Choosing a shared folder uses `zenity` or `kdialog`, which most desktops bring |
+
+Then open **Pigment** beside a chat. Pigment runs on the Node.js the app brings. With the `codex` command alone, without the app, it needs [Node.js](https://nodejs.org) 22.18 or later.
 
 The first time in a project it asks where to keep the numbers: **Just on this computer**, **In a shared folder** or **In my cloud**, the same choice as in Claude Code. In a project that already has a team server, copy the team key and press **Use the key I copied**.
 
@@ -140,13 +145,13 @@ Whoever sets up the project does this once.
 
    The same setup runs from a terminal too, from a clone of this repository:
    ```bash
-   plugin/server/setup.sh --project /path/to/your/project
+   node plugin/server/setup.mjs --project /path/to/your/project
    ```
 3. Get `.pigment/` and `.claude/settings.json` into the repository. Until they're on a branch your team pulls, the sprint view shows **Your team can't use Pigment yet**, with a request to copy and paste to Claude: it commits them the way your project does things (branches, tickets, pull requests). From then on, **everyone who opens the project in Claude Code is offered Pigment**, and anyone who said no sees a one-line reminder when a session starts.
 4. Nothing to do for the key on this computer: Pigment finds the one the setup saved and connects by itself. For the sprint list, nothing either if Claude Code has the Atlassian connector signed in; otherwise add the Jira site, project key, email and API token in `/config` under Pigment.
 5. Share the team key with each developer privately: **Copy the team key** in the sprint view copies it without showing it, for a password manager or a direct message. Never the repository or a public channel.
 
-**Updating the team server.** When a Pigment release adds something to the server (0.20.0 counts by day, which the reports need; 0.22.0 keeps the In Testing part of each task), press **Update the server** in Pigment's panel (it shows when a report finds the server out of date), or run the setup line again from an up-to-date clone: `plugin/server/setup.sh --project /path/to/your/project`. It keeps the database and the team key the server has, from whichever computer it runs, and deploys the new server. Until then, the reports say the server needs an update.
+**Updating the team server.** When a Pigment release adds something to the server (0.20.0 counts by day, which the reports need; 0.22.0 keeps the In Testing part of each task), press **Update the server** in Pigment's panel (it shows when a report finds the server out of date), or run the setup line again from an up-to-date clone: `node plugin/server/setup.mjs --project /path/to/your/project`. It keeps the database and the team key the server has, from whichever computer it runs, and deploys the new server. Until then, the reports say the server needs an update.
 
 ## Developer setup (joining a team)
 
@@ -154,7 +159,7 @@ The project already has Pigment configured (`.pigment/config.json` is in the rep
 
 1. Open the project in Claude Code and trust the folder. Claude Code offers to install Pigment, because the project asks for it — say yes. (Or install it with the line above.)
 2. Pigment starts by itself, finds the team's server and shows **Developer setup**.
-3. Paste the team key whoever set up the project gave you into the box in the pane and press **Connect**. Pigment checks it with the server and keeps it on your computer only (`~/.pigment/keys/`, readable only by you). You appear in the sprint under the name in your git settings (`git config user.name`); set **Your name** in `/config` under Pigment to use another.
+3. Paste the team key whoever set up the project gave you into the box in the pane and press **Connect**. Pigment checks it with the server and keeps it on your computer only (`~/.pigment/keys/`, in your own user folder). You appear in the sprint under the name in your git settings (`git config user.name`); set **Your name** in `/config` under Pigment to use another.
 
 That's all. Until the key is in, Pigment counts on your computer and sends it all once it can.
 
@@ -179,7 +184,10 @@ Pigment leads with tasks and the sprint, not with people. It's there to see how 
 - `claude plugin test plugin` — the mod: both views, the storage choice, developer setup, sending to the server
 - `claude plugin validate plugin`
 - `node plugin/core/test.mjs` and `node plugin/codex/test.mjs` — the shared core, and the Codex client as Codex runs it (Node 22.18 or later)
-- `plugin/server/setup.sh --project <folder> --dry-run` — what the server setup would do
+- `node plugin/codex/try.mjs` — Pigment in the real Codex on this computer, with a home of its own and a stand-in for the model; it needs no account
+- `node plugin/server/setup.mjs --project <folder> --dry-run` — what the server setup would do
+
+Every pull request runs these tests and `try.mjs` on a Mac, Windows and Linux (`.github/workflows/test.yml`).
 
 ## Author
 

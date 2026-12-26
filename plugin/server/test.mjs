@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { handle } from './src/index.js'
@@ -100,29 +100,37 @@ const cols = db.prepare("SELECT name FROM pragma_table_info('prompts')").all().m
 assert.ok(!cols.includes('label') && !cols.includes('text'), 'no prompt text is stored')
 assert.equal((await handle(req('POST', '/v1/prompt', { person: 'x' }), env, T0)).status, 400)
 
-// ── setup.sh, with a stand-in for Cloudflare's tool ───────────────
+// ── setup.mjs, with a stand-in for Cloudflare's tool ──────────────
 {
-  const tmp = mkdtempSync(join(tmpdir(), 'pigment-setup-'))
+  const tmp = mkdtempSync(join(tmpdir(), 'pigment setup '))
   try {
     const bin = join(tmp, 'bin'), secret = join(tmp, 'secret')
     mkdirSync(bin)
-    writeFileSync(join(bin, 'npx'), `#!/bin/sh
-shift 2
-case "$*" in
-  whoami) echo "You are logged in" ;;
-  "d1 list --json") echo '[{"name":"pigment-app","uuid":"01234567-89ab-cdef-0123-456789abcdef"}]' ;;
-  "secret list") [ -f '${tmp}/no-answer' ] && exit 1; [ -f '${secret}' ] && echo '[{"name":"TEAM_KEY"}]' || echo '[]' ;;
-  "secret put"*) cat > '${secret}' ;;
-  deploy) echo "at https://pigment-app.team.workers.dev" ;;
-esac
-`, { mode: 0o755 })
+    writeFileSync(join(tmp, 'npx.mjs'), `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+const [secret, noAnswer] = ${JSON.stringify([secret, join(tmp, 'no-answer')])}
+const said = process.argv.slice(4).join(' ')
+if (said === 'whoami') console.log('You are logged in')
+if (said === 'd1 list --json') console.log('[{"name":"pigment-app","uuid":"01234567-89ab-cdef-0123-456789abcdef"}]')
+if (said === 'secret list') existsSync(noAnswer) ? process.exit(1) : console.log(existsSync(secret) ? '[{"name":"TEAM_KEY"}]' : '[]')
+if (said.startsWith('secret put')) writeFileSync(secret, readFileSync(0))
+if (said === 'deploy') console.log('at https://pigment-app.team.workers.dev')
+`)
+    if (process.platform === 'win32') writeFileSync(join(bin, 'npx.cmd'), `@"${process.execPath}" "${join(tmp, 'npx.mjs')}" %*\r\n`)
+    else writeFileSync(join(bin, 'npx'), `#!/bin/sh\nexec "${process.execPath}" "${join(tmp, 'npx.mjs')}" "$@"\n`, { mode: 0o755 })
+    const script = fileURLToPath(new URL('./setup.mjs', import.meta.url))
+    const run = (home, args) => {
+      const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PATH'))
+      const r = spawnSync(process.execPath, [script, ...args], { env: { ...env, HOME: home, USERPROFILE: home, PATH: bin + delimiter + process.env.PATH }, encoding: 'utf8' })
+      return { code: r.status, out: r.stdout + r.stderr }
+    }
     const setup = name => {
       const home = join(tmp, name), app = join(home, 'app')
       mkdirSync(app, { recursive: true })
-      const r = spawnSync('bash', [fileURLToPath(new URL('./setup.sh', import.meta.url)), '--project', app], { env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` }, encoding: 'utf8' })
-      const file = join(home, '.pigment/keys/pigment-app.team.workers.dev.txt')
-      return { code: r.status, out: r.stdout + r.stderr, key: existsSync(file) ? readFileSync(file, 'utf8') : null }
+      const file = join(home, '.pigment', 'keys', 'pigment-app.team.workers.dev.txt')
+      return { ...run(home, ['--project', app]), app, key: existsSync(file) ? readFileSync(file, 'utf8') : null }
     }
+    for (const args of [['--project', join(tmp, 'nowhere')], ['--project', tmp, '--name', 'a & b']]) assert.equal(run(tmp, args).code, 1)
+    assert.match(run(tmp, ['--project', tmp, '--dry-run']).out, /plan: create D1 database pigment-pigment-setup-/)
     // Cloudflare not answering about the key: nothing is put, and it says so.
     writeFileSync(join(tmp, 'no-answer'), '')
     assert.equal(setup('ana').code, 1)
@@ -132,13 +140,19 @@ esac
     const first = setup('ana')
     assert.equal(first.code, 0, first.out)
     assert.ok(first.key.length > 30 && first.key === readFileSync(secret, 'utf8') && !first.out.includes(first.key))
+    assert.equal(JSON.parse(readFileSync(join(first.app, '.pigment', 'config.json'), 'utf8')).serverUrl, 'https://pigment-app.team.workers.dev')
+    // The project offers Pigment as the panel's own button does, and what it had stays; a file that can't be read isn't touched.
+    const settings = join(first.app, '.claude', 'settings.json')
+    if (process.features.typescript) assert.equal(readFileSync(settings, 'utf8'), (await import('../core/team.ts')).withPigment(null))
+    writeFileSync(settings, '{ "model": "x", oops')
     // An update keeps it: from the same computer, from one with no key, and from one with an old one.
     assert.equal(setup('ana').key, first.key)
+    assert.equal(readFileSync(settings, 'utf8'), '{ "model": "x", oops')
     const other = setup('rui')
     assert.deepEqual([other.code, other.key], [0, null])
     assert.match(other.out, /its team key isn't on this computer/)
-    mkdirSync(join(tmp, 'eva/.pigment/keys'), { recursive: true })
-    writeFileSync(join(tmp, 'eva/.pigment/keys/pigment-app.txt'), 'an-old-key')
+    mkdirSync(join(tmp, 'eva', '.pigment', 'keys'), { recursive: true })
+    writeFileSync(join(tmp, 'eva', '.pigment', 'keys', 'pigment-app.txt'), 'an-old-key')
     assert.equal(setup('eva').code, 0)
     assert.equal(readFileSync(secret, 'utf8'), first.key, 'the team stays connected')
   } finally { rmSync(tmp, { recursive: true, force: true }) }

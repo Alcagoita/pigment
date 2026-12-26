@@ -1,0 +1,74 @@
+# Pigment on a Mac, Windows and Linux: its own tests, the mod in Claude Code's test engine, and the real Codex with
+# Pigment in it (codex/try.mjs).
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node plugin/core/test.mjs
+      - run: node plugin/server/test.mjs
+        if: ${{ !cancelled() }}
+      - run: node plugin/codex/test.mjs
+        if: ${{ !cancelled() }}
+  claude:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm install --global @anthropic-ai/claude-code
+      - run: claude plugin validate plugin
+      - run: claude plugin test plugin
+  codex:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm install --global @openai/codex
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xclip xdg-utils zenity xdotool openbox imagemagick
+          printf '#!/bin/sh\nexit 0\n' > "$RUNNER_TEMP/browser" && chmod +x "$RUNNER_TEMP/browser"
+          BROWSER="$RUNNER_TEMP/browser" xvfb-run -a sh -c 'openbox & node plugin/codex/try.mjs desk'
+      - if: runner.os == 'Windows'
+        run: node plugin/codex/try.mjs desk
+      - if: runner.os == 'macOS'
+        run: node plugin/codex/try.mjs
+      - if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: ${{ runner.temp }}/window*.png
+          if-no-files-found: ignore

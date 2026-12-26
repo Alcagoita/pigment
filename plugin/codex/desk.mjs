@@ -8,7 +8,8 @@ import { reportAsk } from '../core/report.ts'
 import { closeEnded, filesToShare, gatherSprint, runReport } from '../core/sprint.ts'
 import { CODEX_FILE, shareRequest, TEAM_FILES, withCodex, withPigment } from '../core/team.ts'
 import { callJira, findJiraServer } from './app.mjs'
-import { connection, gitSays, HOME, jiraToken, loadProject, localLines, openPage, setValue, settings, values, write } from './store.mjs'
+import { connection, gitSays, HOME, jiraToken, loadProject, localLines, setValue, settings, values, write } from './store.mjs'
+import { openInBrowser } from './system.mjs'
 
 const DAY = 24 * 3_600_000
 const MIN = 60_000
@@ -52,7 +53,7 @@ function portFor(c, place) {
       const path = join(HOME, '.pigment', 'reports', name)
       try { write(path, html, 0o600); return path } catch { return null }
     },
-    open: async path => openPage(path),
+    open: openInBrowser,
     json: async (url, headers) => {
       const r = await answer(url, { headers: { accept: 'application/json', ...headers } })
       if (!r.ok) throw new Error(`HTTP ${r.status}`)

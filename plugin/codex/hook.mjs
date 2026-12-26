@@ -8,7 +8,7 @@ import { isBeatDue, note, toTokens } from './events.mjs'
 const now = Date.now()
 
 /** The same file again, on its own, for work the chat shouldn't wait for. */
-const later = (what, session) => spawn(process.execPath, [fileURLToPath(import.meta.url), what, session], { detached: true, stdio: 'ignore' }).unref()
+const later = (what, session) => spawn(process.execPath, [fileURLToPath(import.meta.url), what, session], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
 
 async function main() {
   const store = () => import('./store.mjs')
@@ -69,7 +69,8 @@ async function main() {
       if (r.chat.model && (await import('./desk.mjs')).isOfferDue(place, r.chat, now)) later('offer', session)
     }
   } else if (e.hook_event_name === 'SessionEnd') {
-    const r = s.settle(session, place, { now, when: 'over' })
+    // Codex gives a closing chat three seconds in all: what isn't sent by then goes with the next chat's.
+    const r = s.settle(session, place, { now, when: 'over', waitMs: 1500 })
     if (r) { await s.send(place); await s.beat(r.chat, r.person, place, true) }
     s.tidy(now)
   }

@@ -1,0 +1,3 @@
+# The same line endings on every system: the launchers and the tests depend on them. cmd.exe needs its own kind.
+* text=auto eol=lf
+*.cmd -text

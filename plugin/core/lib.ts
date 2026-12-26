@@ -2,6 +2,8 @@
 // Pure, and free of any tool: no `$`, no Claude Code or Codex import. Files here import only each
 // other, so plain Node runs them as they are (core/test.mjs holds that).
 import type { Ledger, LiveSession, PersonCost, PersonTask, PromptCost, Signal, TaskCost, Tool } from './types'
+// @ts-ignore plain Node needs the extension; the types come through all the same
+import { isWithin, lastName } from './system.ts'
 
 export const NO_TICKET = 'No ticket'
 
@@ -106,9 +108,8 @@ export function ticketFrom(branch: string): string {
 
 /** Whether a session rooted at `root` is one to measure, given the configured folder. */
 export function isInside(root: string, folder: string): boolean {
-  const f = folder.trim().replace(/\/+$/, '')
-  if (f === '') return true
-  return root === f || root.startsWith(f + '/')
+  const f = folder.trim()
+  return f === '' || isWithin(root, f)
 }
 
 const avg = (xs: PromptCost[]) => xs.reduce((n, x) => n + x.usd, 0) / xs.length
@@ -296,7 +297,7 @@ export function personName(setting: string | undefined, gitName: string): string
 
 /** The pane's title: the project first, so it's always clear whose numbers these are. */
 export function paneTitle(role: 'developer' | 'manager', root: string, sprintName?: string): string {
-  const project = root.replace(/\/+$/, '').split('/').pop() || ''
+  const project = lastName(root)
   const view = role === 'developer' ? 'Your work' : sprintName || 'The sprint'
   return ['Pigment', project, view].filter(Boolean).join(' · ')
 }
