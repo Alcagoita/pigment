@@ -122,9 +122,9 @@ for i in $(seq 40); do [ -n "$(find)" ] && break; sleep 0.5; done
 [ -n "$(find)" ] || exit 1
 for key in Return alt+s alt+o ctrl+Return; do
   id=$(find); [ -n "$id" ] || exit 0
-  xdotool windowactivate --sync "$id"; sleep 1; xdotool key "$key"; sleep 2
+  xdotool windowactivate --sync "$id"; sleep 1; import -window root "$RUNNER_TEMP/window-$key.png"; xdotool key "$key"; sleep 2
 done
-[ -z "$(find)" ] || { xdotool search --onlyvisible --name . | while read w; do xdotool getwindowname "$w"; done; import -window root "$RUNNER_TEMP/window.png"; exit 2; }`]]
+[ -z "$(find)" ] || { xdotool search --onlyvisible --name . | while read w; do xdotool getwindowname "$w"; done; exit 2; }`]]
   const pressed = new Promise(ok => { const p = spawn(...press, { stdio: 'inherit' }); p.on('error', () => ok(-1)); p.on('close', ok) })
   const chosen = await Promise.race([askFolder(), new Promise(ok => setTimeout(() => ok(undefined), 60_000).unref())])
   assert.equal(await pressed, 0, 'the window was there')
